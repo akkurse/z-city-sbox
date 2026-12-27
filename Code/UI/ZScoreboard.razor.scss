@@ -1,0 +1,152 @@
+@import "ZTheme.scss";
+
+ZScoreboard {
+	position: absolute;
+	top: 0; left: 0; right: 0; bottom: 0;
+	justify-content: center;
+	align-items: flex-start;
+	padding-top: 72px;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.1s ease-out;
+	font-family: $font-main;
+	color: $text-main;
+	z-index: 260;
+
+	&.open {
+		opacity: 1;
+		pointer-events: all;
+		background-color: rgba(4, 5, 7, 0.45);
+	}
+
+	.sb-card {
+		width: 880px;
+		max-width: 95%;
+		max-height: 80%;
+		flex-direction: column;
+		background: $zframe-wash;
+		border: 1.5px solid $zframe-border;
+		border-top: 3px solid $crimson-bright;
+		backdrop-filter: blur(14px);
+	}
+
+	.sb-head {
+		flex-direction: row;
+		justify-content: space-between;
+		align-items: center;
+		padding: 12px 20px;
+		border-bottom: 1px solid $border-subtle;
+		background-color: rgba(140, 16, 16, 0.14);
+		flex-shrink: 0;
+
+		.sh-left { flex-direction: row; align-items: baseline; gap: 12px; }
+		.sh-brand-row { flex-direction: row; align-items: baseline; }
+		.sh-brand-z { font-size: 24px; font-weight: 900; letter-spacing: 3px; color: #c70202; }
+		.sh-brand-rest { font-size: 24px; font-weight: 900; letter-spacing: 4px; color: #ffffff; }
+		.sh-ver { font-size: 10px; letter-spacing: 1.4px; color: $text-muted; font-family: $font-mono; }
+		.sh-right { flex-direction: row; align-items: center; gap: 12px; }
+		.sh-mode { font-size: 12px; font-weight: 700; letter-spacing: 1.4px; color: $text-dim; }
+	}
+
+	.sh-btn {
+		padding: 4px 10px; font-size: 11px; font-weight: 700;
+		background-color: $bg-card; border: 1px solid $border-crimson; cursor: pointer;
+		&:hover { background-color: $crimson; }
+		&.active { background-color: $bg-card-active; border-color: $crimson-bright; color: #fff; }
+	}
+
+	.sb-sec {
+		flex-direction: column;
+		padding: 10px 18px;
+		min-height: 0;
+		flex-shrink: 1;
+		&.spec { flex-shrink: 0; border-top: 1px solid $border-subtle; max-height: 150px; }
+		.sb-sec-title { font-size: 11px; font-weight: 800; letter-spacing: 1.8px; color: $text-muted; margin-bottom: 6px; flex-shrink: 0; }
+	}
+
+	.sb-rows {
+		flex-direction: column;
+		max-height: 360px;
+		gap: 2px;
+		@include z-scroll;
+	}
+
+	.sb-spec-rows {
+		flex-direction: column;
+		max-height: 110px;
+		gap: 2px;
+		@include z-scroll;
+	}
+
+	.sb-row {
+		flex-direction: row;
+		align-items: center;
+		padding: 6px 10px;
+		background-color: rgba(255, 255, 255, 0.025);
+		font-size: 13px;
+		flex-shrink: 0;
+		cursor: pointer;
+
+		&:hover { background-color: rgba(255, 255, 255, 0.055); }
+		&.sb-cols {
+			background-color: rgba(255, 255, 255, 0.06);
+			font-size: 10px; font-weight: 800; letter-spacing: 1.2px; color: $text-muted;
+			margin-bottom: 3px; cursor: default;
+		}
+		&.me { background-color: $bg-card-active; border-left: 2px solid $crimson-bright; }
+		&.selected { border: 1px solid $crimson-bright; }
+		&.dead { opacity: 0.5; }
+
+		.c-rank { width: 38px; font-family: $font-mono; font-size: 11px; color: $warn; font-weight: 700; flex-shrink: 0; }
+		.c-name {
+			flex-grow: 1; flex-direction: row; align-items: center; gap: 6px; overflow: hidden;
+			.pn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+			.bot-tag { font-size: 9px; font-family: $font-mono; padding: 1px 4px; background-color: rgba(255,255,255,0.1); color: $text-dim; flex-shrink: 0; }
+		}
+		.c-status {
+			width: 58px; text-align: center; font-family: $font-mono; font-size: 10px; font-weight: 800; color: $text-dim; flex-shrink: 0;
+			&.alive { color: $good; }
+			&.incap { color: $warn; }
+			&.dead { color: $crimson-bright; }
+		}
+		.c-role { width: 126px; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.c-stat { width: 44px; text-align: center; font-family: $font-mono; font-size: 12px; color: $text-dim; flex-shrink: 0; }
+		.c-ping { width: 46px; text-align: center; font-family: $font-mono; font-size: 11px; color: $text-dim; flex-shrink: 0; }
+		.c-voice {
+			width: 96px; flex-direction: row; justify-content: flex-end; align-items: center; gap: 4px; flex-shrink: 0;
+			.v-btn {
+				padding: 1px 6px; font-size: 9px; font-family: $font-mono; font-weight: 800;
+				background-color: rgba(63, 178, 98, 0.22); border: 1px solid $good; color: #9cf0b4; cursor: pointer;
+				&.muted { background-color: rgba(180, 22, 22, 0.35); border-color: $crimson-bright; color: #ff9c9c; }
+			}
+			.v-vol {
+				padding: 1px 5px; font-size: 9px; font-family: $font-mono; font-weight: 700;
+				background-color: $bg-card; border: 1px solid $border-strong; color: $text-dim; cursor: pointer;
+				&:hover { color: #fff; border-color: $crimson-bright; }
+			}
+			.v-dash { font-family: $font-mono; font-size: 11px; color: $text-muted; }
+		}
+	}
+
+	.sb-account {
+		flex-direction: row; justify-content: space-between; align-items: center; gap: 10px;
+		padding: 8px 18px;
+		background-color: rgba(120, 14, 14, 0.22);
+		border-top: 1px solid $border-crimson;
+		flex-shrink: 0;
+		.sa-left { flex-direction: column; gap: 2px; }
+		.sa-name { font-size: 13px; font-weight: 800; color: #ffffff; }
+		.sa-meta { font-size: 11px; font-family: $font-mono; color: $text-dim; }
+		.sa-acts { flex-direction: row; gap: 6px; }
+	}
+
+	.sb-foot {
+		flex-direction: row; justify-content: space-between; align-items: center;
+		padding: 8px 18px;
+		border-top: 1px solid $border-subtle;
+		background-color: rgba(0, 0, 0, 0.28);
+		flex-shrink: 0;
+		.sf-hint { font-size: 10px; font-family: $font-mono; color: $text-muted; }
+		.sf-btns { flex-direction: row; gap: 6px; }
+	}
+}

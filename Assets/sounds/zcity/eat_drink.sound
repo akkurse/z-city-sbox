@@ -1,0 +1,52 @@
+{
+  "UI": false,
+  "Volume": "0.5",
+  "Pitch": "1",
+  "Decibels": 80,
+  "SelectionMode": "Random",
+  "Sounds": [
+    "sounds/zcity/eat_drink.vsnd"
+  ],
+  "Occlusion": true,
+  "AirAbsorption": true,
+  "Transmission": true,
+  "OcclusionRadius": 64,
+  "DistanceAttenuation": true,
+  "Distance": 600,
+  "Falloff": [
+    {
+      "x": 0,
+      "y": 1,
+      "in": 0,
+      "out": -1.8,
+      "mode": "Mirrored"
+    },
+    {
+      "x": 0.08,
+      "y": 0.3,
+      "in": 2.5,
+      "out": -2.5,
+      "mode": "Mirrored"
+    },
+    {
+      "x": 0.3,
+      "y": 0.06,
+      "in": 0.2,
+      "out": -0.2,
+      "mode": "Mirrored"
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "in": 0,
+      "out": 0,
+      "mode": "Mirrored"
+    }
+  ],
+  "DefaultMixer": {
+    "Name": "unknown",
+    "Id": "00000000-0000-0000-0000-000000000000"
+  },
+  "__references": [],
+  "__version": 1
+}

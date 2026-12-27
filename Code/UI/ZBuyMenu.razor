@@ -1,0 +1,349 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	private string _category = "Pistols";
+	private bool _wasOpen;
+	private Panel _listRef;
+	private float _lastHoverSfxAt;
+	private string _hoveredAttHint = "";
+
+	private void SfxHover()
+	{
+		if ( Time.Now - _lastHoverSfxAt < 0.06f ) return;
+		_lastHoverSfxAt = Time.Now;
+		ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap-resonant.wav.vsnd", 0.24f, 1f, ZSounds.UiHover );
+	}
+
+	private static void SfxClick() => ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", 0.50f, 1f, ZSounds.UiPress );
+	private static void SfxClose() => ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_release.wav.vsnd", 0.42f, 0.90f, ZSounds.UiPress );
+	private static void SfxDeny() => ZMath.PlayMountedUi( "mount://gmod/sound/buttons/button10.wav.vsnd", 0.55f, 1f, ZSounds.UiDeny );
+	private static void SfxBuy() => ZMath.PlayMountedUi( "mount://gmod/sound/items/itempickup.wav.vsnd", 0.58f, 1f, ZSounds.UiPress );
+
+	private static string FormatCountdown( float sec )
+	{
+		if ( sec <= 0f ) return "00:00";
+		int total = (int)MathF.Ceiling( sec );
+		return $"{total / 60:D2}:{total % 60:D2}";
+	}
+
+	private static string ResolveAmmoCaliberIcon( string ammoName )
+	{
+		if ( string.IsNullOrEmpty( ammoName ) ) return null;
+		string path = ammoName.Contains( "12/70", StringComparison.OrdinalIgnoreCase )
+			|| ammoName.Contains( "20/70", StringComparison.OrdinalIgnoreCase )
+			|| ammoName.Contains( "gauge", StringComparison.OrdinalIgnoreCase )
+			|| ammoName.Contains( "23x75", StringComparison.OrdinalIgnoreCase )
+			? "mount://gmod/materials/vgui/hud/bullets/buck_caliber.png.vtex"
+			: (ammoName.Contains( "9x19", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "9x18", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "9x17", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "9mm", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( ".22", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( ".38", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( ".357", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( ".40", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( ".44", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( ".45", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( ".50", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "7.65", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "7.62x25", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "4.6", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "5.7", StringComparison.OrdinalIgnoreCase )
+				|| ammoName.Contains( "18x45", StringComparison.OrdinalIgnoreCase ))
+				? "mount://gmod/materials/vgui/hud/bullets/low_caliber.png.vtex"
+				: "mount://gmod/materials/vgui/hud/bullets/high_caliber.png.vtex";
+		return ZGModContent.ResolvePath( path );
+	}
+
+	private static string ResolveEntryIcon( ZShopEntry e )
+	{
+		if ( e is null ) return null;
+		if ( e.Kind == "weapon" ) return ZGModContent.ResolveWeaponIcon( e.Id );
+		if ( e.Kind == "armor" ) return ZGModContent.ResolveArmorIcon( e.Id );
+		if ( e.Kind == "ammo" ) return ResolveAmmoCaliberIcon( e.Id );
+		return null;
+	}
+
+	private static bool IsArmorEquipped( ZArmorManager armor, string armorId )
+	{
+		if ( armor is null || string.IsNullOrEmpty( armorId ) ) return false;
+		return string.Equals( armor.HeadId, armorId, StringComparison.OrdinalIgnoreCase )
+			|| string.Equals( armor.FaceId, armorId, StringComparison.OrdinalIgnoreCase )
+			|| string.Equals( armor.EyesId, armorId, StringComparison.OrdinalIgnoreCase )
+			|| string.Equals( armor.EarsId, armorId, StringComparison.OrdinalIgnoreCase )
+			|| string.Equals( armor.TorsoId, armorId, StringComparison.OrdinalIgnoreCase )
+			|| string.Equals( armor.BackpackId, armorId, StringComparison.OrdinalIgnoreCase );
+	}
+
+	private static string ShortAttachmentLabel( ZAttachmentDef attDef, string aid )
+	{
+		string s = attDef?.Name ?? aid;
+		if ( string.IsNullOrEmpty( s ) ) return "";
+		return s.Length > 10 ? s[..10] : s;
+	}
+
+	private void SelectCategory( string cat )
+	{
+		if ( _category == cat ) return;
+		SfxClick();
+		_category = cat;
+		_hoveredAttHint = "";
+		if ( _listRef.IsValid() ) _listRef.ScrollOffset = Vector2.Zero;
+	}
+
+	private void Close()
+	{
+		SfxClose();
+		_hoveredAttHint = "";
+		ZPlayer.BuyMenuOpen = false;
+	}
+
+	protected override void OnUpdate()
+	{
+		bool open = ZPlayer.BuyMenuOpen;
+		if ( open != _wasOpen )
+		{
+			SetClass( "open", open );
+			if ( open )
+			{
+				_hoveredAttHint = "";
+				SfxClick();
+			}
+			else
+			{
+				_hoveredAttHint = "";
+			}
+			_wasOpen = open;
+		}
+	}
+
+	protected override void OnDestroy()
+	{
+		ZPlayer.BuyMenuOpen = false;
+	}
+
+	protected override int BuildHash()
+	{
+		bool open = ZPlayer.BuyMenuOpen;
+		if ( !open ) return 0;
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var ply = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var pd = ply?.PlayerData.IsValid() == true ? ply.PlayerData : ZPlayerData.Local;
+		var armor = ply?.Armor.IsValid() == true ? ply.Armor : null;
+		int invRev = ply?.Inventory.IsValid() == true ? ply.Inventory.Revision : 0;
+		bool hasFlash = ply?.Inventory.IsValid() == true && ply.Inventory.HasFlashlight;
+		int secLeft = gm is not null ? (int)MathF.Ceiling( gm.BuySecondsRemaining ) : 0;
+		bool inZone = ply is not null && ply.IsInBuyZone( gm );
+		int armorHash = armor is not null
+			? HashCode.Combine( armor.HeadId, armor.FaceId, armor.EyesId, armor.EarsId, armor.TorsoId, armor.BackpackId )
+			: 0;
+		var h1 = HashCode.Combine( true, _category, pd?.Money ?? 0, pd?.Team, gm?.ModeId, gm?.State, invRev, secLeft );
+		var h2 = HashCode.Combine( inZone, hasFlash, armorHash, _hoveredAttHint, ZGModContent.IndexGeneration );
+		return HashCode.Combine( h1, h2 );
+	}
+}
+
+<root>
+	@if ( ZPlayer.BuyMenuOpen )
+	{
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var ply = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var pd = ply?.PlayerData.IsValid() == true ? ply.PlayerData : ZPlayerData.Local;
+		var inv = ply?.Inventory.IsValid() == true ? ply.Inventory : null;
+		var armor = ply?.Armor.IsValid() == true ? ply.Armor : null;
+		bool alive = ply is not null && ply.Organism.IsValid() && ply.Organism.Alive;
+		float timeLeft = gm?.BuySecondsRemaining ?? 0f;
+		bool timeUp = gm is null || !gm.IsBuyWindowOpen;
+		bool inBuyZone = ply is not null && ply.IsInBuyZone( gm );
+		int cash = pd?.Money ?? 0;
+		var team = pd?.Team ?? ZTeam.None;
+		string modeLabel = gm?.ModeId == ZGameModeId.CStrike ? "COUNTER-STRIKE" : "TEAM DEATHMATCH";
+		string teamBadge = team == ZTeam.Terrorist ? "TERRORISTS" : team == ZTeam.Police ? "COUNTER-TERRORISTS" : "OPERATIVE";
+
+		var items = new List<ZShopEntry>();
+		foreach ( var e in ZShopDatabase.Entries )
+		{
+			if ( e is null || e.TraitorOnly ) continue;
+			if ( !string.Equals( e.BuyCategory, _category, StringComparison.OrdinalIgnoreCase ) ) continue;
+			if ( e.TeamFilter.HasValue && team != ZTeam.None && e.TeamFilter.Value != team ) continue;
+			items.Add( e );
+		}
+
+		<div class="bm-shell">
+			@* ZFrame Header *@
+			<div class="bm-header">
+				<div class="bm-title-group">
+					<label class="bm-title">Buy menu</label>
+					<label class="bm-mode-tag">@modeLabel</label>
+					<label class="bm-team @(team == ZTeam.Terrorist ? "t" : "ct")">@teamBadge</label>
+					<label class="bm-zone @(inBuyZone ? "ok" : "out")">@(inBuyZone ? "BUY ZONE" : "OUT OF ZONE")</label>
+				</div>
+				<label class="bm-close" onmouseover=@SfxHover onclick=@Close>✕ [B / O / ESC]</label>
+			</div>
+
+			@* DPropertySheet Category Tabs (exact sh_tdm.lua priority order) *@
+			<div class="bm-tabs">
+				@foreach ( var cat in ZShopDatabase.TdmBuyCategories )
+				{
+					var c = cat;
+					int catCount = 0;
+					foreach ( var ce in ZShopDatabase.Entries )
+					{
+						if ( ce is null || ce.TraitorOnly ) continue;
+						if ( !string.Equals( ce.BuyCategory, c, StringComparison.OrdinalIgnoreCase ) ) continue;
+						if ( ce.TeamFilter.HasValue && team != ZTeam.None && ce.TeamFilter.Value != team ) continue;
+						catCount++;
+					}
+					<div class="bm-tab @(_category == c ? "active" : "")" onmouseover=@SfxHover onclick=@(() => SelectCategory( c ))>
+						<label class="bm-tab-txt">@c</label>
+						<label class="bm-tab-cnt">@catCount</label>
+					</div>
+				}
+			</div>
+
+			@* DScrollPanel Item Cards (authentic PaintPanel1 red gradient + PaintPanel2 green attachments) *@
+			<div class="bm-list" @ref="_listRef">
+				@foreach ( var entry in items )
+				{
+					var e = entry;
+					bool canAfford = cash >= e.Price;
+					bool canBuy = alive && !timeUp && inBuyZone && canAfford;
+					string ico = ResolveEntryIcon( e );
+					var ownedItem = e.Kind == "weapon" && inv is not null
+						? inv.Items.FirstOrDefault( i => i is not null && string.Equals( i.WeaponId, e.Id, StringComparison.OrdinalIgnoreCase ) )
+						: null;
+					bool isOwned = ownedItem is not null
+						|| (e.Kind == "armor" && IsArmorEquipped( armor, e.Id ))
+						|| (e.Kind == "gear" && string.Equals( e.Id, "hg_flashlight", StringComparison.OrdinalIgnoreCase ) && inv?.HasFlashlight == true);
+					var ammoEntry = e.Kind == "weapon" ? ZShopDatabase.FindAmmoEntryForWeapon( e.Id ) : null;
+					bool canBuyAmmo = ammoEntry is not null && alive && !timeUp && inBuyZone && cash >= ammoEntry.Price;
+					var resolvedAtts = e.Kind == "weapon" ? ZShopDatabase.GetAttachmentsForWeapon( e ) : Array.Empty<string>();
+					bool isBoxIcon = e.Kind != "weapon" || (ZWeaponDatabase.Get( e.Id ) is { IsFirearm: false });
+
+					<div class="bm-card @(isOwned ? "owned" : "")">
+						<div class="bm-ico-box @(isBoxIcon ? "sq" : "")">
+							@if ( !string.IsNullOrEmpty( ico ) )
+							{
+								<div class="bm-ico @(e.Kind == "ammo" ? "ammo-ico" : "")" style="background-image: url('@ico');">
+									@if ( e.Kind == "ammo" )
+									{
+										<label class="bm-ammo-qty">@($"+{Math.Max( 1, e.Amount )}")</label>
+									}
+								</div>
+							}
+							else
+							{
+								<label class="bm-ico-fallback">@(e.Kind == "ammo" ? $"+{e.Amount}" : e.BuyCategory[..Math.Min( 3, e.BuyCategory.Length )].ToUpper())</label>
+							}
+						</div>
+
+						<div class="bm-info">
+							<div class="bm-name-row">
+								<label class="bm-name">@e.Name</label>
+								@if ( e.TeamFilter.HasValue )
+								{
+									<label class="bm-team-pill @(e.TeamFilter.Value == ZTeam.Terrorist ? "t" : "ct")">@(e.TeamFilter.Value == ZTeam.Terrorist ? "T" : "CT")</label>
+								}
+								@if ( isOwned )
+								{
+									<label class="bm-owned-pill">@(e.Kind == "armor" ? "EQUIPPED" : "OWNED")</label>
+								}
+							</div>
+							<label class="bm-price @(canAfford ? "" : "poor")">@($"Price: ${e.Price}")</label>
+
+							<div class="bm-actions">
+								<label class="bm-btn buy @(!canBuy ? "dim" : "")" onmouseover=@SfxHover onclick=@(() =>
+								{
+									if ( !canBuy ) { SfxDeny(); return; }
+									SfxBuy();
+									gm?.RequestBuyShopItemRpc( e.Id );
+								})>Buy</label>
+
+								@if ( ammoEntry is not null )
+								{
+									var ae = ammoEntry;
+									<label class="bm-btn ammo @(!canBuyAmmo ? "dim" : "")" onmouseover=@SfxHover onclick=@(() =>
+									{
+										if ( !canBuyAmmo ) { SfxDeny(); return; }
+										SfxBuy();
+										gm?.RequestBuyShopItemRpc( ae.Id );
+									})>@($"{ae.Id} (${ae.Price})")</label>
+								}
+							</div>
+						</div>
+
+						@if ( resolvedAtts.Length > 0 )
+						{
+							<div class="bm-atts">
+								@foreach ( var attId in resolvedAtts )
+								{
+									var aid = attId;
+									var attDef = ZGModCatalog.GetAttachment( aid );
+									string attIco = ZGModContent.ResolvePath( attDef?.Icon );
+									int attCost = ZShopDatabase.GetAttachmentPrice( aid );
+									bool mounted = ownedItem is not null && (
+										string.Equals( ownedItem.OpticId, aid, StringComparison.OrdinalIgnoreCase )
+										|| string.Equals( ownedItem.BarrelId, aid, StringComparison.OrdinalIgnoreCase )
+										|| string.Equals( ownedItem.GripId, aid, StringComparison.OrdinalIgnoreCase )
+										|| string.Equals( ownedItem.LaserId, aid, StringComparison.OrdinalIgnoreCase ) );
+									bool canBuyAtt = ownedItem is not null && alive && !timeUp && inBuyZone && cash >= attCost && !mounted;
+									string attDisplayName = attDef?.Name ?? aid;
+									string hintText = mounted
+										? $"{attDisplayName} · MOUNTED"
+										: $"{attDisplayName} · ${attCost}";
+
+									<div class="bm-att @(mounted ? "mounted" : !canBuyAtt ? "dim" : "")"
+										 onmouseover=@(() => { SfxHover(); _hoveredAttHint = hintText; })
+										 onmouseout=@(() => { if ( _hoveredAttHint == hintText ) _hoveredAttHint = ""; })
+										 onclick=@(() =>
+										 {
+											 if ( ownedItem is null ) { SfxDeny(); ZNotify.PushSystemChatLocal( "Buy the weapon first!", ZNotifyTone.Warn ); return; }
+											 if ( mounted ) { SfxClick(); return; }
+											 if ( !canBuyAtt ) { SfxDeny(); return; }
+											 SfxBuy();
+											 gm?.RequestBuyAttachmentRpc( e.Id, aid );
+										 })>
+										@if ( !string.IsNullOrEmpty( attIco ) )
+										{
+											<div class="bm-att-ico" style="background-image: url('@attIco');"></div>
+										}
+										else
+										{
+											<label class="bm-att-txt">@ShortAttachmentLabel( attDef, aid )</label>
+										}
+										<label class="bm-att-cost @(mounted ? "ok" : cash < attCost ? "poor" : "")">@(mounted ? "✓" : $"${attCost}")</label>
+									</div>
+								}
+							</div>
+						}
+					</div>
+				}
+				@if ( items.Count == 0 )
+				{
+					<label class="bm-empty">No items available for your team in this category.</label>
+				}
+			</div>
+
+			@* Footer (cl_tdm.lua Cash + Time Left) *@
+			<div class="bm-footer">
+				<label class="bm-cash">@($"Cash: ${cash}")</label>
+				<label class="bm-hint">
+					@if ( !string.IsNullOrEmpty( _hoveredAttHint ) )
+					{
+						@_hoveredAttHint
+					}
+					else if ( !inBuyZone )
+					{
+						@("OUTSIDE BUY ZONE")
+					}
+					else
+					{
+						@("Press [B] / [O] or [ESC] to close")
+					}
+				</label>
+				<label class="bm-timer @(timeUp || timeLeft <= 10f ? "warn" : "")">@(timeUp ? "BUY TIME ENDED" : $"Time Left: {FormatCountdown( timeLeft )}")</label>
+			</div>
+		</div>
+	}
+</root>

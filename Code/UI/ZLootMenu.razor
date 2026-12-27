@@ -1,0 +1,661 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	private static readonly string[] PouchOutSfx =
+	[
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out1.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out2.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out3.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out4.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out5.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out6.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out7.ogg.vsnd"
+	];
+
+	private static readonly string[] PouchInSfx =
+	[
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in1.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in2.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in3.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in4.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in5.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in6.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in7.ogg.vsnd"
+	];
+
+	// Exact GitHub hg.TraitorLoot (lua/homigrad/sh_inventory.lua:4-18) — slower reveal on bodies
+	private static readonly HashSet<string> TraitorLootIds = new( StringComparer.OrdinalIgnoreCase )
+	{
+		"weapon_sogknife",
+		"weapon_buck200knife",
+		"weapon_hg_shuriken",
+		"weapon_p22",
+		"weapon_traitor_ied",
+		"weapon_traitor_poison1",
+		"weapon_traitor_poison2",
+		"weapon_traitor_poison3",
+		"weapon_hg_smokenade_tpik",
+		"weapon_hg_rgd_tpik",
+		"weapon_walkie_talkie",
+		"weapon_adrenaline",
+		"hg_flashlight"
+	};
+
+	private readonly Dictionary<Guid, HashSet<string>> _revealedLoot = new();
+	private readonly HashSet<Guid> _searchedEmptyTargets = new();
+	private readonly Dictionary<string, ZWeaponItem> _itemJsonCache = new( StringComparer.Ordinal );
+	private readonly List<string> _cachedLootKeys = new();
+	private readonly Dictionary<string, int> _lootKeyCounts = new( StringComparer.Ordinal );
+
+	private int _lastRoundCount = -1;
+	private Guid _activeLootGuid;
+	private float _nextRevealAt;
+	private float _emptySweepUntil;
+	private float _nextTakeAt;
+	private Guid _pendingTakeTarget;
+	private string _pendingTakeKey = "";
+	private int _pendingTakeCount = -1;
+	private float _lastHoverSfxAt;
+	private bool _wasOpen;
+	private bool _isSearching;
+
+	private Guid _cachedTargetObjId;
+	private GameObject _cachedTargetObj;
+	private ZCorpse _cachedCorpse;
+	private ZLootProp _cachedLootProp;
+	private ZPlayer _cachedBodyPlayer;
+	private int _cachedKeysCount = -1;
+	private Guid _cachedKeysTarget;
+
+	// Context / warning popup state (LMB duplicate armor popup & RMB context menu)
+	private bool _ctxOpen;
+	private bool _ctxWarnOnly;
+	private int _ctxItemIndex = -1;
+	private string _ctxItemKey = "";
+	private string _ctxTitle = "";
+	private string _ctxDetail = "";
+	private bool _ctxBlockedArmor;
+	private float _ctxLeftPct = 40f;
+	private float _ctxTopPct = 35f;
+
+	private static void PlayPouchOut( float vol = 0.30f )
+		=> ZMath.PlayMountedUi( Game.Random.FromArray( PouchOutSfx ), vol, Game.Random.Float( 0.94f, 1.06f ), ZSounds.UiHover );
+
+	private static void PlayPouchIn( float vol = 0.42f )
+		=> ZMath.PlayMountedUi( Game.Random.FromArray( PouchInSfx ), vol, Game.Random.Float( 0.94f, 1.06f ), ZSounds.UiPress );
+
+	private void HoverTile()
+	{
+		if ( Time.Now - _lastHoverSfxAt < 0.12f ) return;
+		_lastHoverSfxAt = Time.Now;
+		PlayPouchOut( 0.24f );
+	}
+
+	private static string LootBaseKey( ZLootItem li )
+		=> li is null ? "" : $"{li.Kind ?? ""}|{li.Id ?? ""}|{li.DisplayName ?? ""}|{li.Amount}|{(int)li.Durability}|{li.Clip}|{(li.Chambered ? 1 : 0)}";
+
+	private List<string> GetOrBuildLootKeys( Guid targetId, List<ZLootItem> items )
+	{
+		int cnt = items?.Count ?? 0;
+		if ( targetId == _cachedKeysTarget && cnt == _cachedKeysCount && _cachedLootKeys.Count == cnt )
+			return _cachedLootKeys;
+		_cachedKeysTarget = targetId;
+		_cachedKeysCount = cnt;
+		_cachedLootKeys.Clear();
+		if ( items is null || cnt == 0 ) return _cachedLootKeys;
+		_lootKeyCounts.Clear();
+		for ( int i = 0; i < cnt; i++ )
+		{
+			string b = LootBaseKey( items[i] );
+			_lootKeyCounts.TryGetValue( b, out int ord );
+			_lootKeyCounts[b] = ord + 1;
+			_cachedLootKeys.Add( $"{b}#{ord}" );
+		}
+		return _cachedLootKeys;
+	}
+
+	private ZWeaponItem ParseWeaponItem( ZLootItem li )
+	{
+		if ( li is null || string.IsNullOrEmpty( li.ItemJson ) ) return null;
+		if ( _itemJsonCache.TryGetValue( li.ItemJson, out var cached ) ) return cached;
+		if ( _itemJsonCache.Count > 128 ) _itemJsonCache.Clear();
+		try { cached = Json.Deserialize<ZWeaponItem>( li.ItemJson ); } catch { cached = null; }
+		_itemJsonCache[li.ItemJson] = cached;
+		return cached;
+	}
+
+	private static bool IsTraitorLoot( ZLootItem li )
+	{
+		if ( li is null || string.IsNullOrEmpty( li.Id ) ) return false;
+		if ( TraitorLootIds.Contains( li.Id ) ) return true;
+		if ( li.Id.Contains( "traitor", StringComparison.OrdinalIgnoreCase ) ) return true;
+		return ZWeaponDatabase.Get( li.Id )?.Category == ZWeaponCategory.Traitor;
+	}
+
+	private static string ResolveAmmoCaliberIcon( string ammoName )
+	{
+		if ( string.IsNullOrEmpty( ammoName ) ) return null;
+		string path = ammoName.Contains( "12/70", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "gauge", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "23x75", StringComparison.OrdinalIgnoreCase )
+			? "mount://gmod/materials/vgui/hud/bullets/buck_caliber.png.vtex"
+			: (ammoName.Contains( "9x19", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "9x17", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".22", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".38", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".357", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".40", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".44", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".45", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".50", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "7.65", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "4.6", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "5.7", StringComparison.OrdinalIgnoreCase ))
+				? "mount://gmod/materials/vgui/hud/bullets/low_caliber.png.vtex"
+				: "mount://gmod/materials/vgui/hud/bullets/high_caliber.png.vtex";
+		return ZGModContent.ResolvePath( path );
+	}
+
+	private static string ResolveLootIcon( ZLootItem li )
+	{
+		if ( li is null || string.IsNullOrEmpty( li.Id ) ) return null;
+		if ( string.Equals( li.Kind, "armor", StringComparison.OrdinalIgnoreCase ) )
+			return ZGModContent.ResolveArmorIcon( li.Id );
+		if ( string.Equals( li.Kind, "ammo", StringComparison.OrdinalIgnoreCase ) )
+			return ResolveAmmoCaliberIcon( li.Id );
+		return ZGModContent.ResolveWeaponIcon( li.Id );
+	}
+
+	private static string FormatTileLabel( ZLootItem li )
+	{
+		string name = li?.DisplayName ?? li?.Id ?? "Item";
+		if ( string.Equals( li?.Kind, "ammo", StringComparison.OrdinalIgnoreCase ) && !string.IsNullOrEmpty( li.Id ) )
+			name = li.Id;
+		if ( name.Length > 34 ) name = name[..33] + "…";
+		return name;
+	}
+
+	private string FormatBadge( ZLootItem li )
+	{
+		if ( li is null ) return "";
+		if ( string.Equals( li.Kind, "ammo", StringComparison.OrdinalIgnoreCase ) )
+			return $"x{Math.Max( 1, li.Amount )}";
+		if ( string.Equals( li.Kind, "armor", StringComparison.OrdinalIgnoreCase ) )
+		{
+			if ( li.Vomited ) return "VOM";
+			var ad = ZArmorDatabase.Get( li.Id );
+			if ( ad is null ) return "";
+			int pct = (int)Math.Clamp( li.Durability / MathF.Max( ad.DurabilityMax, 1f ) * 100f, 0f, 100f );
+			return $"{pct}%";
+		}
+		if ( string.Equals( li.Kind, "weapon", StringComparison.OrdinalIgnoreCase ) )
+		{
+			var wd = ZWeaponDatabase.Get( li.Id );
+			var wi = ParseWeaponItem( li );
+			if ( wd is { IsFirearm: true } )
+			{
+				int clip = wi?.Clip ?? li.Clip;
+				bool ch = wi?.Chambered ?? li.Chambered;
+				return ch ? $"{clip}+1" : $"{clip}";
+			}
+			int qty = wi?.StackCount ?? li.Amount;
+			if ( qty > 1 ) return $"x{qty}";
+		}
+		return "";
+	}
+
+	private string FormatItemDetail( ZLootItem li, ZPlayer p )
+	{
+		if ( li is null ) return "";
+		string kind = li.Kind ?? "item";
+		if ( string.Equals( kind, "armor", StringComparison.OrdinalIgnoreCase ) )
+		{
+			var ad = ZArmorDatabase.Get( li.Id );
+			int pct = ad is not null ? (int)Math.Clamp( li.Durability / MathF.Max( ad.DurabilityMax, 1f ) * 100f, 0f, 100f ) : (int)li.Durability;
+			string slotStr = ad is not null ? ad.Slot.ToString().ToUpper() : "ARMOR";
+			return $"{slotStr} · {pct}%{(li.Vomited ? " · VOMITED" : "")}";
+		}
+		if ( string.Equals( kind, "ammo", StringComparison.OrdinalIgnoreCase ) )
+			return $"Ammo · x{Math.Max( 1, li.Amount )}";
+		if ( string.Equals( kind, "weapon", StringComparison.OrdinalIgnoreCase ) )
+		{
+			var wd = ZWeaponDatabase.Get( li.Id );
+			var wi = ParseWeaponItem( li );
+			if ( wd is null ) return "Weapon";
+			if ( wd.IsFirearm )
+			{
+				int clip = wi?.Clip ?? li.Clip;
+				bool ch = wi?.Chambered ?? li.Chambered;
+				int effCap = wi is not null ? Math.Max( 1, ZInventory.GetEffectiveClipSize( wi, wd ) ) : Math.Max( 1, wd.ClipSize );
+				bool dup = p.IsValid() && p.Inventory.IsValid() && p.Inventory.HasWeapon( li.Id );
+				return $"{wd.AmmoType} · {clip}/{effCap}{(ch ? "+1" : "")}{(dup ? " · STRIPS AMMO" : "")}";
+			}
+			if ( wd.Category is ZWeaponCategory.Medicine or ZWeaponCategory.Consumable )
+			{
+				float pool = wi?.MedPool ?? li.MedPool;
+				return pool > 0f ? $"{wd.Category} · Uses: {pool:F0}" : wd.Category.ToString();
+			}
+			int qty = wi?.StackCount ?? li.Amount;
+			return qty > 1 ? $"{wd.Category} x{qty}" : wd.Category.ToString();
+		}
+		return kind.ToUpper();
+	}
+
+	private static bool IsArmorSlotOccupied( ZPlayer p, ZLootItem li )
+	{
+		if ( !p.IsValid() || !p.Armor.IsValid() || li is null ) return false;
+		if ( !string.Equals( li.Kind, "armor", StringComparison.OrdinalIgnoreCase ) ) return false;
+		var ad = ZArmorDatabase.Get( li.Id );
+		return ad is not null && !string.IsNullOrEmpty( p.Armor.GetSlotId( ad.Slot ) );
+	}
+
+	private void CommitLootKeyRemoval( Guid targetId, string itemKey )
+	{
+		if ( !_revealedLoot.TryGetValue( targetId, out var set ) || string.IsNullOrEmpty( itemKey ) ) return;
+		int hashPos = itemKey.LastIndexOf( '#' );
+		if ( hashPos > 0 && int.TryParse( itemKey[(hashPos + 1)..], out int takenOrd ) )
+		{
+			string prefix = itemKey[..(hashPos + 1)];
+			set.Remove( itemKey );
+			var shifted = new List<string>();
+			foreach ( var k in set.ToList() )
+			{
+				if ( k.StartsWith( prefix, StringComparison.Ordinal ) && int.TryParse( k[prefix.Length..], out int o ) && o > takenOrd )
+				{
+					set.Remove( k );
+					shifted.Add( $"{prefix}{o - 1}" );
+				}
+			}
+			foreach ( var nk in shifted ) set.Add( nk );
+		}
+		else
+		{
+			set.Remove( itemKey );
+		}
+	}
+
+	private void DismissContextMenu()
+	{
+		_ctxOpen = false;
+		_ctxWarnOnly = false;
+		_ctxItemIndex = -1;
+		_ctxItemKey = "";
+	}
+
+	private void ShowDuplicateArmorPopup( int gridSlot, ZLootItem li )
+	{
+		int col = Math.Clamp( gridSlot % 5, 0, 4 );
+		int row = Math.Max( 0, gridSlot / 5 );
+		_ctxLeftPct = Math.Clamp( col * 19f + 6f, 6f, 58f );
+		_ctxTopPct = Math.Clamp( 18f + row * 22f, 16f, 66f );
+		_ctxOpen = true;
+		_ctxWarnOnly = true;
+		_ctxBlockedArmor = true;
+		_ctxItemIndex = -1;
+		_ctxItemKey = "";
+		_ctxTitle = li?.DisplayName ?? "Armor";
+		_ctxDetail = "You have item like this";
+	}
+
+	private void OpenItemContextMenu( ZPlayer p, int idx, int gridSlot, ZLootItem li, string itemKey )
+	{
+		if ( p?.Organism?.Handcuffed == true ) return;
+		int col = Math.Clamp( gridSlot % 5, 0, 4 );
+		int row = Math.Max( 0, gridSlot / 5 );
+		_ctxLeftPct = Math.Clamp( col * 19f + 6f, 6f, 58f );
+		_ctxTopPct = Math.Clamp( 18f + row * 22f, 16f, 64f );
+		_ctxOpen = true;
+		_ctxWarnOnly = false;
+		_ctxBlockedArmor = IsArmorSlotOccupied( p, li );
+		_ctxItemIndex = idx;
+		_ctxItemKey = itemKey ?? "";
+		_ctxTitle = li?.DisplayName ?? li?.Id ?? "Item";
+		_ctxDetail = FormatItemDetail( li, p );
+		PlayPouchOut( 0.22f );
+	}
+
+	private void TryTake( ZPlayer p, Guid targetId, int idx, int gridSlot, ZLootItem li, string itemKey )
+	{
+		if ( !p.IsValid() || p.Organism?.Handcuffed == true ) return;
+		if ( Time.Now < _nextTakeAt ) return;
+		_nextTakeAt = Time.Now + 0.50f;
+
+		if ( IsArmorSlotOccupied( p, li ) )
+		{
+			ShowDuplicateArmorPopup( gridSlot, li );
+			return;
+		}
+
+		DismissContextMenu();
+		_pendingTakeTarget = targetId;
+		_pendingTakeKey = itemKey ?? "";
+		_pendingTakeCount = ZPlayer.LootingItems?.Count ?? -1;
+		PlayPouchIn( 0.48f );
+		p.RequestTakeLootItemRpc( targetId, idx );
+	}
+
+	private void Close()
+	{
+		DismissContextMenu();
+		if ( ZPlayer.LootMenuOpen )
+			ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_release.wav.vsnd", 0.36f, 0.90f, ZSounds.UiPress );
+		ZPlayer.LootMenuOpen = false;
+		ZPlayer.LootingIsBody = false;
+		ZPlayer.LootingTarget = null;
+		ZPlayer.LootingItems.Clear();
+		ZPlayer.LootingTitle = "";
+		_activeLootGuid = Guid.Empty;
+		_pendingTakeCount = -1;
+		_cachedKeysCount = -1;
+		_cachedTargetObj = null;
+		_cachedTargetObjId = Guid.Empty;
+		_cachedCorpse = null;
+		_cachedLootProp = null;
+		_cachedBodyPlayer = null;
+		_isSearching = false;
+		_emptySweepUntil = 0f;
+	}
+
+	protected override void OnDestroy()
+	{
+		DismissContextMenu();
+		ZPlayer.LootMenuOpen = false;
+		ZPlayer.LootingIsBody = false;
+		ZPlayer.LootingTarget = null;
+		_revealedLoot.Clear();
+		_searchedEmptyTargets.Clear();
+		_itemJsonCache.Clear();
+		_cachedLootKeys.Clear();
+		_cachedTargetObj = null;
+		_cachedCorpse = null;
+		_cachedLootProp = null;
+		_cachedBodyPlayer = null;
+	}
+
+	protected override void OnUpdate()
+	{
+		int rc = ZGameManager.Current.IsValid() ? ZGameManager.Current.RoundCount : -1;
+		if ( rc != _lastRoundCount )
+		{
+			_lastRoundCount = rc;
+			_revealedLoot.Clear();
+			_searchedEmptyTargets.Clear();
+			_activeLootGuid = Guid.Empty;
+		}
+
+		if ( !ZPlayer.LootMenuOpen && !_wasOpen && ZPlayer.LootingTarget is null )
+			return;
+
+		var p = ZPlayer.Local;
+		bool canOpen = p.IsValid() && p.Organism.IsValid() && p.Organism.Alive && !p.Organism.Otrub;
+		if ( ZPlayer.LootMenuOpen && !canOpen )
+		{
+			Close();
+			return;
+		}
+
+		// Validate target object & distance (<= 145u, not broken, faked player still faked)
+		if ( ZPlayer.LootingTarget is not null )
+		{
+			bool valid = ZPlayer.LootingTarget.IsValid() && canOpen;
+			if ( valid )
+			{
+				if ( _cachedTargetObj != ZPlayer.LootingTarget || _cachedTargetObjId != ZPlayer.LootingTarget.Id )
+				{
+					_cachedTargetObj = ZPlayer.LootingTarget;
+					_cachedTargetObjId = _cachedTargetObj.Id;
+					_cachedCorpse = _cachedTargetObj.GetComponent<ZCorpse>();
+					_cachedLootProp = _cachedCorpse.IsValid() ? null : _cachedTargetObj.GetComponent<ZLootProp>();
+					_cachedBodyPlayer = (_cachedCorpse.IsValid() || _cachedLootProp.IsValid()) ? null : _cachedTargetObj.GetComponent<ZPlayer>();
+					_cachedKeysCount = -1;
+					DismissContextMenu();
+				}
+				var eyePos = p.GetEyeTransform().Position;
+				if ( _cachedCorpse.IsValid() )
+					valid = _cachedCorpse.GetCenter().DistanceSquared( eyePos ) <= 145f * 145f;
+				else if ( _cachedLootProp.IsValid() )
+					valid = !_cachedLootProp.IsBroken && _cachedLootProp.GetCenter().DistanceSquared( eyePos ) <= 145f * 145f;
+				else if ( _cachedBodyPlayer.IsValid() )
+					valid = _cachedBodyPlayer.Organism is { Alive: true }
+						&& _cachedBodyPlayer.Fake?.IsFaked == true
+						&& _cachedBodyPlayer.Fake.GetPelvisPosition().DistanceSquared( eyePos ) <= 145f * 145f;
+				else
+					valid = ZPlayer.LootingTarget.WorldPosition.DistanceSquared( eyePos ) <= 145f * 145f;
+			}
+			if ( !valid )
+			{
+				Close();
+				return;
+			}
+		}
+		else if ( ZPlayer.LootMenuOpen )
+		{
+			Close();
+			return;
+		}
+
+		bool open = ZPlayer.LootMenuOpen && canOpen && ZPlayer.LootingTarget.IsValid();
+
+		// Exact GitHub sh_inventory.lua:161: pressing R closes loot menu
+		if ( open && ZKeybinds.Pressed( "Reload" ) )
+		{
+			Close();
+			open = false;
+		}
+
+		if ( open && !_wasOpen )
+			PlayPouchOut( 0.30f );
+
+		// Commit deferred item-key removal only when host actually decremented LootingItems.Count
+		if ( _pendingTakeCount >= 0 && ZPlayer.LootingTarget.IsValid() && ZPlayer.LootingTarget.Id == _pendingTakeTarget )
+		{
+			int curCnt = ZPlayer.LootingItems?.Count ?? 0;
+			if ( curCnt < _pendingTakeCount )
+			{
+				CommitLootKeyRemoval( _pendingTakeTarget, _pendingTakeKey );
+				_cachedKeysCount = -1;
+				_pendingTakeCount = -1;
+			}
+			else if ( Time.Now >= _nextTakeAt )
+			{
+				_pendingTakeCount = -1;
+			}
+		}
+
+		_isSearching = false;
+		if ( open && ZPlayer.LootingTarget.IsValid() )
+		{
+			Guid g = ZPlayer.LootingTarget.Id;
+			bool isBody = ZPlayer.LootingIsBody;
+			var items = ZPlayer.LootingItems;
+
+			if ( items is null || items.Count == 0 )
+			{
+				if ( g != _activeLootGuid )
+				{
+					_activeLootGuid = g;
+					if ( _searchedEmptyTargets.Add( g ) )
+					{
+						if ( _searchedEmptyTargets.Count > 64 ) _searchedEmptyTargets.Clear();
+						_emptySweepUntil = Time.Now + 1.8f;
+					}
+					else
+					{
+						_emptySweepUntil = 0f;
+					}
+				}
+				_isSearching = Time.Now < _emptySweepUntil;
+			}
+			else
+			{
+				_emptySweepUntil = 0f;
+				if ( !_revealedLoot.TryGetValue( g, out var set ) )
+				{
+					set = new HashSet<string>( StringComparer.Ordinal );
+					if ( _revealedLoot.Count > 48 ) _revealedLoot.Clear();
+					_revealedLoot[g] = set;
+				}
+				var keys = GetOrBuildLootKeys( g, items );
+				int nextUnrev = -1;
+				for ( int i = 0; i < keys.Count; i++ )
+				{
+					if ( !set.Contains( keys[i] ) ) { nextUnrev = i; break; }
+				}
+				if ( g != _activeLootGuid )
+				{
+					_activeLootGuid = g;
+					if ( nextUnrev >= 0 )
+					{
+						float initDur = isBody
+							? (IsTraitorLoot( items[nextUnrev] ) ? 2.0f : 0.50f)
+							: 0.90f;
+						_nextRevealAt = Time.Now + initDur;
+					}
+				}
+				if ( nextUnrev >= 0 )
+				{
+					_isSearching = true;
+					if ( Time.Now >= _nextRevealAt )
+					{
+						set.Add( keys[nextUnrev] );
+						PlayPouchIn( 0.30f );
+						int afterIdx = -1;
+						for ( int i = nextUnrev + 1; i < keys.Count; i++ )
+						{
+							if ( !set.Contains( keys[i] ) ) { afterIdx = i; break; }
+						}
+						if ( afterIdx >= 0 )
+						{
+							float stepDur = isBody
+								? (IsTraitorLoot( items[afterIdx] ) ? 2.0f : 0.50f)
+								: 0.75f;
+							_nextRevealAt = Time.Now + stepDur;
+						}
+					}
+				}
+			}
+		}
+		else if ( !open )
+		{
+			DismissContextMenu();
+			_activeLootGuid = Guid.Empty;
+			_pendingTakeCount = -1;
+		}
+
+		if ( open != _wasOpen )
+			SetClass( "open", open );
+		_wasOpen = open;
+	}
+
+	protected override int BuildHash()
+	{
+		var p = ZPlayer.Local;
+		bool open = ZPlayer.LootMenuOpen && p.IsValid() && p.Organism.IsValid() && p.Organism.Alive && !p.Organism.Otrub && ZPlayer.LootingTarget.IsValid();
+		if ( !open ) return 0;
+		Guid lg = ZPlayer.LootingTarget.Id;
+		int revCnt = _revealedLoot.TryGetValue( lg, out var s ) ? s.Count : 0;
+		int dotTick = _isSearching ? (int)(Time.Now * 2.5f) : 0;
+		return HashCode.Combine(
+			true,
+			lg,
+			ZPlayer.LootingIsBody,
+			ZPlayer.LootingTitle ?? "",
+			ZPlayer.LootingItems?.Count ?? 0,
+			revCnt,
+			dotTick,
+			HashCode.Combine( _isSearching, _ctxOpen, _ctxItemIndex, _ctxWarnOnly, p.Armor?.ArmorRevision ?? 0, p.Inventory?.Revision ?? 0, p.Organism?.Handcuffed ?? false )
+		);
+	}
+}
+
+<root>
+	@if ( ZPlayer.LootMenuOpen && ZPlayer.Local.IsValid() && ZPlayer.Local.Organism.IsValid() && ZPlayer.Local.Organism.Alive && !ZPlayer.Local.Organism.Otrub && ZPlayer.LootingTarget.IsValid() )
+	{
+		var p = ZPlayer.Local;
+		var targetId = ZPlayer.LootingTarget.Id;
+		var lootItems = ZPlayer.LootingItems;
+		var lootKeys = GetOrBuildLootKeys( targetId, lootItems );
+		_revealedLoot.TryGetValue( targetId, out var revSet );
+		bool isBody = ZPlayer.LootingIsBody;
+		string headerTitle = isBody ? $"{(string.IsNullOrEmpty( ZPlayer.LootingTitle ) ? "Unknown" : ZPlayer.LootingTitle)}'s inventory" : "Container";
+		bool cuffed = p.Organism?.Handcuffed == true;
+		int dotCnt = ((int)(Time.Now * 2.5f) % 3) + 1;
+		int revealedShown = 0;
+
+		<div class="zframe">
+			<div class="zf-header">
+				<label class="zf-title">@headerTitle</label>
+				<label class="zf-close" onclick=@Close>×</label>
+			</div>
+
+			<div class="zf-scroll">
+				@if ( _isSearching )
+				{
+					<div class="zf-watermark">
+						<label class="zf-search-txt">@($"Searching{new string( '.', dotCnt )}")</label>
+					</div>
+				}
+
+				<div class="zf-grid">
+					@if ( lootItems is not null && lootItems.Count > 0 )
+					{
+						for ( int i = 0; i < lootItems.Count; i++ )
+						{
+							int idx = i;
+							var li = lootItems[i];
+							if ( li is null ) continue;
+							string lKey = i < lootKeys.Count ? lootKeys[i] : "";
+							if ( revSet?.Contains( lKey ) != true ) continue;
+
+							int slotPos = revealedShown++;
+							string icon = ResolveLootIcon( li );
+							string badge = FormatBadge( li );
+							string label = FormatTileLabel( li );
+							bool vom = li.Vomited;
+
+							<div class="zf-tile @(cuffed ? "disabled" : "")"
+								 onmouseover=@HoverTile
+								 onclick=@(() => TryTake( p, targetId, idx, slotPos, li, lKey ))
+								 onrightclick=@(() => OpenItemContextMenu( p, idx, slotPos, li, lKey ))>
+								@if ( !string.IsNullOrEmpty( icon ) )
+								{
+									<div class="tile-ico" style="background-image: url('@icon');"></div>
+								}
+								else
+								{
+									<div class="tile-ico fallback">
+										<label class="tile-kind">@((li.Kind ?? "ITM")[..Math.Min( 3, (li.Kind ?? "ITM").Length )].ToUpper())</label>
+									</div>
+								}
+								@if ( !string.IsNullOrEmpty( badge ) )
+								{
+									<label class="tile-badge @(vom ? "vom" : "")">@badge</label>
+								}
+								<label class="tile-name">@label</label>
+							</div>
+						}
+					}
+				</div>
+
+				@if ( !_isSearching && (lootItems is null || lootItems.Count == 0) )
+				{
+					<div class="zf-empty">
+						<label class="zf-empty-txt">Empty</label>
+					</div>
+				}
+			</div>
+
+			<div class="zf-footer">
+				<label class="zf-hint">R - Close | LMB - Take | RMB - Item menu</label>
+			</div>
+
+			@if ( _ctxOpen )
+			{
+				<div class="ctx-backdrop" onclick=@DismissContextMenu onrightclick=@DismissContextMenu></div>
+				<div class="ctx-menu" style="left: @_ctxLeftPct.ToString( "F1", System.Globalization.CultureInfo.InvariantCulture )%; top: @_ctxTopPct.ToString( "F1", System.Globalization.CultureInfo.InvariantCulture )%;">
+					<label class="ctx-head">@_ctxTitle</label>
+					<label class="ctx-detail @(_ctxBlockedArmor ? "warn" : "")">@_ctxDetail</label>
+					@if ( _ctxWarnOnly || _ctxBlockedArmor )
+					{
+						<label class="ctx-opt blocked" onclick=@DismissContextMenu>You have item like this</label>
+					}
+					else if ( _ctxItemIndex >= 0 && lootItems is not null && _ctxItemIndex < lootItems.Count )
+					{
+						int cIdx = _ctxItemIndex;
+						var cItem = lootItems[cIdx];
+						string cKey = _ctxItemKey;
+						<label class="ctx-opt" onclick=@(() => TryTake( p, targetId, cIdx, 0, cItem, cKey ))>Take</label>
+					}
+				</div>
+			}
+		</div>
+	}
+</root>

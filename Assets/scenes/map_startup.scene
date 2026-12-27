@@ -1,0 +1,53 @@
+{
+  "__guid": "4d9a2f71-8c3e-4b15-9e6a-1f3c8d207b44",
+  "GameObjects": [
+    {
+      "__guid": "9e42b1c8-3a7f-4d02-8b51-6c8e2a904d11",
+      "__version": 2,
+      "Flags": 0,
+      "Name": "__ZCityBootstrapScene",
+      "Position": "0,0,0",
+      "Rotation": "0,0,0,1",
+      "Scale": "1,1,1",
+      "Tags": "",
+      "Enabled": true,
+      "NetworkMode": 2,
+      "NetworkFlags": 0,
+      "NetworkOrphaned": 0,
+      "NetworkTransmit": true,
+      "OwnerTransfer": 1,
+      "Components": [],
+      "Children": []
+    }
+  ],
+  "SceneProperties": {
+    "NetworkInterpolation": true,
+    "PhysicsMode": "Physics3D",
+    "TimeScale": 1,
+    "WantsSystemScene": true,
+    "Metadata": {},
+    "NavMesh": {
+      "Enabled": false,
+      "IncludeStaticBodies": true,
+      "IncludeKeyframedBodies": true,
+      "EditorAutoUpdate": false,
+      "AgentHeight": 64,
+      "AgentRadius": 16,
+      "AgentStepSize": 18,
+      "AgentMaxSlope": 40,
+      "GenerateLinks": false,
+      "AgentMaxDrop": 192,
+      "AgentMaxJumpDistance": 250,
+      "AgentMaxJumpHeight": 80,
+      "ExcludedBodies": "nonav",
+      "IncludedBodies": "",
+      "DeferGeneration": false,
+      "CustomBounds": false
+    }
+  },
+  "ResourceVersion": 3,
+  "Title": "Z-City Bootstrap",
+  "Description": "Minimal bootstrap scene that immediately transitions the server to the configured Workshop default map.",
+  "__references": [],
+  "__version": 3
+}

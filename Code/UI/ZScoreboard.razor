@@ -1,0 +1,315 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	public static bool DebugForceOpen;
+	public static bool IsOpen { get; private set; }
+	private bool _open;
+	private bool _wasOpen;
+	private Guid _inspectedId;
+	private readonly List<ZPlayerData> _sbAll = new();
+	private readonly List<ZPlayerData> _sbActive = new();
+	private readonly List<ZPlayerData> _sbSpecs = new();
+
+	private static readonly float[] VolSteps = [ 0.25f, 0.50f, 0.75f, 1.0f ];
+
+	private static string FormatTime( float sec )
+	{
+		int s = Math.Max( 0, (int)MathF.Ceiling( sec ) );
+		return $"{s / 60:00}:{s % 60:00}";
+	}
+
+	private static string FormatPlayerName( ZPlayerData pd, bool hideIdentity )
+	{
+		string disp = pd.DisplayName ?? "Player";
+		if ( pd.IsBot && disp.EndsWith( " [BOT]", StringComparison.OrdinalIgnoreCase ) )
+			disp = disp[..^6];
+		string rp = pd.RpName ?? "";
+		if ( hideIdentity ) return disp;
+		if ( string.IsNullOrEmpty( rp ) || string.Equals( rp, disp, StringComparison.OrdinalIgnoreCase ) )
+			return disp;
+		return $"{rp} — {disp}";
+	}
+
+	private static string FormatPing( ZPlayerData pd )
+	{
+		if ( pd is null || pd.IsBot ) return "BOT";
+		var owner = pd.Network?.Owner;
+		float ping = owner?.Ping ?? 0f;
+		if ( owner?.IsHost == true && ping < 1f ) return "HOST";
+		return $"{Math.Max( 0, (int)MathF.Ceiling( ping ) )}ms";
+	}
+
+	private static void CycleVolume( ZPlayerData pd )
+	{
+		if ( !pd.IsValid() ) return;
+		float cur = ZVoiceMute.GetVolume( pd );
+		float next = VolSteps[0];
+		foreach ( var s in VolSteps )
+		{
+			if ( s > cur + 0.05f ) { next = s; break; }
+		}
+		ZVoiceMute.SetVolume( pd, next );
+		ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", 0.4f, 1f, ZSounds.UiPress );
+	}
+
+	private static void ToggleMute( ZPlayerData pd )
+	{
+		if ( !pd.IsValid() ) return;
+		ZVoiceMute.SetMuted( pd, !ZVoiceMute.IsMuted( pd ) );
+		ZMath.PlayMountedUi( "mount://gmod/sound/glide/headlights_on.wav.vsnd", 0.45f, 1f, ZSounds.UiPress );
+	}
+
+	private static void CopySteamId( ZPlayerData pd )
+	{
+		if ( !pd.IsValid() ) return;
+		ulong sid = pd.Network?.Owner?.SteamId ?? 0;
+		string txt = sid != 0 ? sid.ToString() : pd.GameObject.Id.ToString();
+		Clipboard.SetText( txt );
+		ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", 0.45f, 1.05f, ZSounds.UiPress );
+		ZNotify.PushSystemChatLocal( $"Copied ID: {txt}", ZNotifyTone.Info );
+	}
+
+	protected override void OnDestroy()
+	{
+		_open = false;
+		IsOpen = false;
+		_inspectedId = Guid.Empty;
+	}
+
+	protected override void OnUpdate()
+	{
+		// #435 #3: Exclude RoundEndMenuOpen so Tab Scoreboard never stacks over RoundEnd scoreboard
+		bool modalOpen = ZPlayer.ChatInputOpen || ZPlayer.GameMenuOpen || ZPlayer.InventoryMenuOpen
+			|| ZPlayer.ActiveBombKeypad.IsValid() || ZPlayer.RtvMenuOpen || ZPlayer.RoundEndMenuOpen;
+		_open = DebugForceOpen || (ZKeybinds.Down( "Score" ) && !modalOpen);
+		IsOpen = _open;
+		if ( !_open ) _inspectedId = Guid.Empty;
+		if ( _open != _wasOpen )
+		{
+			_wasOpen = _open;
+			SetClass( "open", _open );
+		}
+	}
+
+	protected override int BuildHash()
+	{
+		if ( !_open ) return 0;
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var local = ZPlayerData.Local.IsValid() ? ZPlayerData.Local : null;
+		return HashCode.Combine(
+			true,
+			(int)(Time.Now * 2f),
+			gm?.State ?? ZRoundState.Waiting,
+			HashCode.Combine( gm?.ModeId ?? ZGameModeId.Homicide, gm?.HomicideSubMode ?? ZHomicideSubMode.Standard, gm?.DefenseSubMode ?? ZDefenseSubMode.Standard ),
+			gm?.CurrentMapName ?? "",
+			HashCode.Combine( local?.IsSpectator ?? false, local?.IsAlive ?? false, Time.Now < ZPlayer.RoleIntroUntil, ZPlayer.RoleIntroNonce ),
+			ZVoiceMute.Version,
+			_inspectedId
+		);
+	}
+}
+
+<root>
+	@if ( _open )
+	{
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var local = (ZPlayer.Local.IsValid() && ZPlayer.Local.PlayerData.IsValid()) ? ZPlayer.Local.PlayerData : (ZPlayerData.Local.IsValid() ? ZPlayerData.Local : null);
+		_sbAll.Clear();
+		_sbActive.Clear();
+		_sbSpecs.Clear();
+		foreach ( var p in ZPlayerData.All() )
+		{
+			if ( p.IsValid() ) _sbAll.Add( p );
+		}
+
+		// CRITICAL anti-metagaming fix: hide secret roles & stats in Homicide / Fear / Pathowogen across BOTH Preparing AND Active (plus RoleIntro before [Sync] catches up)!
+		bool introMask = Time.Now < ZPlayer.RoleIntroUntil;
+		var effMode = introMask ? ZPlayer.RoleIntroMode : (gm?.ModeId ?? ZGameModeId.Homicide);
+		var effHSub = introMask ? ZPlayer.RoleIntroHomicideSub : (gm?.HomicideSubMode ?? ZHomicideSubMode.Standard);
+		bool isFearMode = effMode == ZGameModeId.HomicideFear || (effMode == ZGameModeId.Homicide && effHSub == ZHomicideSubMode.Fear);
+		bool inRound = introMask || (gm is not null && gm.State is ZRoundState.Preparing or ZRoundState.Active);
+		bool hideIdentity = inRound && effMode is ZGameModeId.Homicide or ZGameModeId.HomicideFear or ZGameModeId.Pathowogen;
+		bool localAlive = local?.IsAlive == true;
+		bool inPrepOrIntro = introMask || gm?.State == ZRoundState.Preparing;
+		// Mask RP identity, alive/dead status & K/D/karma while alive OR unconditionally during Preparing/Intro (eliminates frame-1 sync leaks).
+		bool maskStats = hideIdentity && (localAlive || inPrepOrIntro);
+		// Always mask other players' secret roles (Traitor/Gunman/Innocent/Infected) and kills throughout Preparing & Active until RoundEnd.
+		bool maskRoles = hideIdentity;
+
+		ZPlayerData inspected = null;
+		for ( int i = 0; i < _sbAll.Count; i++ )
+		{
+			var p = _sbAll[i];
+			if ( _inspectedId != Guid.Empty && p.GameObject.Id == _inspectedId ) inspected = p;
+			if ( p.IsSpectator ) _sbSpecs.Add( p );
+			else if ( !isFearMode || !hideIdentity || p.IsAlive ) _sbActive.Add( p );
+		}
+		if ( maskStats || maskRoles )
+			_sbActive.Sort( static ( a, b ) => StringComparer.OrdinalIgnoreCase.Compare( a.DisplayName ?? "", b.DisplayName ?? "" ) );
+		else
+			_sbActive.Sort( static ( a, b ) =>
+			{
+				int c = b.Kills.CompareTo( a.Kills );
+				return c != 0 ? c : StringComparer.OrdinalIgnoreCase.Compare( a.DisplayName ?? "", b.DisplayName ?? "" );
+			} );
+		_sbSpecs.Sort( static ( a, b ) => StringComparer.OrdinalIgnoreCase.Compare( a.DisplayName ?? "", b.DisplayName ?? "" ) );
+		var all = _sbAll;
+		var active = _sbActive;
+		var specs = _sbSpecs;
+		string rawMap = !string.IsNullOrEmpty( gm?.CurrentMapName ) ? gm.CurrentMapName : (ZMapLoader.CurrentMapName ?? ZMapLoader.DefaultMapId);
+		string mapLabel = ZMapLoader.ResolveWorkshopTitle( rawMap );
+
+		<div class="sb-card">
+			<div class="sb-head">
+				<div class="sh-left">
+					<div class="sh-brand-row">
+						<label class="sh-brand-z">Z</label>
+						<label class="sh-brand-rest">-CITY</label>
+					</div>
+					<label class="sh-ver">@($"PLAYERS: {all.Count} · Z-CITY S&BOX EDITION")</label>
+				</div>
+				<div class="sh-right">
+					@if ( gm is not null )
+					{
+						string modeSuffix = gm.State == ZRoundState.Waiting ? " · WAITING FOR PLAYERS"
+							: gm.ModeId == ZGameModeId.Sandbox ? ""
+							: $" · {FormatTime( gm.TimeRemaining )}";
+						<label class="sh-mode">@($"{ZMath.GameModeFullTitle( gm.ModeId, gm.HomicideSubMode, gm.DefenseSubMode ).ToUpper()} · {mapLabel}{modeSuffix}")</label>
+					}
+					<label class="sh-btn" onclick=@(() => { ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", 0.45f, 1f, ZSounds.UiPress ); gm?.RequestToggleSpectatorRpc(); })>@(local?.IsSpectator == true ? "JOIN GAME" : "SPECTATE")</label>
+				</div>
+			</div>
+
+			<div class="sb-sec">
+				<label class="sb-sec-title">@($"PLAYERS ({active.Count})")</label>
+				<div class="sb-row sb-cols">
+					<label class="c-rank">RNK</label>
+					<label class="c-name">PLAYER</label>
+					<label class="c-status">STATUS</label>
+					<label class="c-role">ROLE / TEAM</label>
+					<label class="c-stat">K</label>
+					<label class="c-stat">D</label>
+					<label class="c-stat">KARMA</label>
+					<label class="c-ping">PING</label>
+					<label class="c-voice">VOICE</label>
+				</div>
+				<div class="sb-rows">
+					@foreach ( var pd in active )
+					{
+						var rowPd = pd;
+						bool isMe = rowPd == local;
+						bool mask = maskStats && !isMe;
+						bool maskRole = maskRoles && !isMe;
+						bool deadVis = !rowPd.IsAlive && (!maskStats || isMe);
+						string statusTxt = mask ? "—" : (rowPd.IsAlive ? (rowPd.IsIncapacitated ? "INCAP" : "ALIVE") : "DEAD");
+						string statusCls = mask ? "" : (!rowPd.IsAlive ? "dead" : rowPd.IsIncapacitated ? "incap" : "alive");
+						string roleStr = maskRole
+							? (rowPd.Role is ZRole.Police or ZRole.SWAT or ZRole.NationalGuard ? ZMath.RoleTitle( rowPd.Role ) : "—")
+							: ZMath.RoleTitle( rowPd.Role );
+						Color rc = maskRole && roleStr == "—" ? Color.Gray : ZMath.RoleColor( rowPd.Role );
+						bool muted = !isMe && !rowPd.IsBot && ZVoiceMute.IsMuted( rowPd );
+						int volPct = (int)MathF.Round( ZVoiceMute.GetVolume( rowPd ) * 100f );
+						<div class="sb-row @(isMe ? "me" : "") @(deadVis ? "dead" : "") @(_inspectedId == rowPd.GameObject.Id ? "selected" : "")">
+							<label class="c-rank" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>@rowPd.GetRankMedal()</label>
+							<div class="c-name" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>
+								<label class="pn">@FormatPlayerName( rowPd, mask )</label>
+								@if ( rowPd.IsBot ) { <label class="bot-tag">BOT</label> }
+							</div>
+							<label class="c-status @statusCls" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>@statusTxt</label>
+							<label class="c-role" style="color: @rc.Hex;" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>@roleStr</label>
+							<label class="c-stat" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>@(mask || maskRole ? "—" : rowPd.Kills.ToString())</label>
+							<label class="c-stat" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>@(mask ? "—" : rowPd.Deaths.ToString())</label>
+							<label class="c-stat" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>@(mask ? "—" : ((int)rowPd.Karma).ToString())</label>
+							<label class="c-ping" onclick=@(() => _inspectedId = _inspectedId == rowPd.GameObject.Id ? Guid.Empty : rowPd.GameObject.Id)>@FormatPing( rowPd )</label>
+							<div class="c-voice">
+								@if ( !isMe && !rowPd.IsBot )
+								{
+									<label class="v-btn @(muted ? "muted" : "")" onclick=@(() => ToggleMute( rowPd ))>@(muted ? "MUTE" : "MIC")</label>
+									@if ( !muted )
+									{
+										<label class="v-vol" onclick=@(() => CycleVolume( rowPd ))>@($"{volPct}%")</label>
+									}
+								}
+								else
+								{
+									<label class="v-dash">—</label>
+								}
+							</div>
+						</div>
+					}
+				</div>
+			</div>
+
+			@if ( specs.Count > 0 )
+			{
+				<div class="sb-sec spec">
+					<label class="sb-sec-title">@($"SPECTATORS ({specs.Count})")</label>
+					<div class="sb-spec-rows">
+						@foreach ( var sp in specs )
+						{
+							var rowSp = sp;
+							bool isMe = rowSp == local;
+							bool muted = !isMe && !rowSp.IsBot && ZVoiceMute.IsMuted( rowSp );
+							int volPct = (int)MathF.Round( ZVoiceMute.GetVolume( rowSp ) * 100f );
+							<div class="sb-row @(isMe ? "me" : "")">
+								<label class="c-rank" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>@rowSp.GetRankMedal()</label>
+								<div class="c-name" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>
+									<label class="pn">@(rowSp.DisplayName ?? "Spectator")</label>
+									@if ( rowSp.IsBot ) { <label class="bot-tag">BOT</label> }
+								</div>
+								<label class="c-status" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>SPEC</label>
+								<label class="c-role" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>Spectator</label>
+								<label class="c-stat" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>—</label>
+								<label class="c-stat" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>—</label>
+								<label class="c-stat" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>—</label>
+								<label class="c-ping" onclick=@(() => _inspectedId = _inspectedId == rowSp.GameObject.Id ? Guid.Empty : rowSp.GameObject.Id)>@FormatPing( rowSp )</label>
+								<div class="c-voice">
+									@if ( !isMe && !rowSp.IsBot )
+									{
+										<label class="v-btn @(muted ? "muted" : "")" onclick=@(() => ToggleMute( rowSp ))>@(muted ? "MUTE" : "MIC")</label>
+										@if ( !muted )
+										{
+											<label class="v-vol" onclick=@(() => CycleVolume( rowSp ))>@($"{volPct}%")</label>
+										}
+									}
+									else
+									{
+										<label class="v-dash">—</label>
+									}
+								</div>
+							</div>
+						}
+					</div>
+				</div>
+			}
+
+			@if ( inspected is not null )
+			{
+				bool maskInsp = (maskStats || maskRoles) && inspected != local;
+				ulong sid = inspected.Network?.Owner?.SteamId ?? 0;
+				<div class="sb-account">
+					<div class="sa-left">
+						<label class="sa-name">@($"{inspected.DisplayName} · RANK {inspected.GetRankMedal()}")</label>
+						<label class="sa-meta">@($"XP: {inspected.Experience} · SKILL: {inspected.Skill:F2} · KARMA: {(maskInsp ? "—" : ((int)inspected.Karma).ToString())} · K/D/S: {(maskInsp ? "—/—/—" : $"{inspected.Kills}/{inspected.Deaths}/{inspected.Suicides}")}")</label>
+					</div>
+					<div class="sa-acts">
+						@if ( sid != 0 )
+						{
+							<label class="sh-btn" onclick=@(() => CopySteamId( inspected ))>COPY STEAMID</label>
+						}
+						<label class="sh-btn" onclick=@(() => _inspectedId = Guid.Empty)>CLOSE</label>
+					</div>
+				</div>
+			}
+
+			<div class="sb-foot">
+				<label class="sf-hint">Click a player for account stats · Mute/Vol persists locally</label>
+				<div class="sf-btns">
+					<label class="sh-btn @(ZVoiceMute.MuteAll ? "active" : "")" onclick=@(() => { ZVoiceMute.MuteAll = !ZVoiceMute.MuteAll; ZMath.PlayMountedUi( "mount://gmod/sound/glide/headlights_on.wav.vsnd", 0.45f, 1f, ZSounds.UiPress ); })>@($"MUTE ALL: {(ZVoiceMute.MuteAll ? "ON" : "OFF")}")</label>
+					<label class="sh-btn @(ZVoiceMute.MuteSpectators ? "active" : "")" onclick=@(() => { ZVoiceMute.MuteSpectators = !ZVoiceMute.MuteSpectators; ZMath.PlayMountedUi( "mount://gmod/sound/glide/headlights_on.wav.vsnd", 0.45f, 1f, ZSounds.UiPress ); })>@($"MUTE SPECS: {(ZVoiceMute.MuteSpectators ? "ON" : "OFF")}")</label>
+				</div>
+			</div>
+		</div>
+	}
+</root>

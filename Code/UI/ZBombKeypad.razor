@@ -1,0 +1,198 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	private string _digits = "";
+	private ZBombEntity _lastBomb;
+	private float _wrongFlashUntil;
+	private float _pendingVerifyAt;
+	private bool _wasOpen;
+
+	private static int GetCodeLength( ZBombEntity b )
+		=> Math.Clamp( b?.KnownMask?.Length ?? 6, 4, 8 );
+
+	private void Press( string d )
+	{
+		var b = ZPlayer.ActiveBombKeypad;
+		int codeLen = GetCodeLength( b );
+		if ( _digits.Length >= codeLen ) return;
+		_digits += d;
+		// #103 #7: Authentic Lua bomb/cl_init.lua:267 digit sound
+		ZMath.PlayMountedUi( "mount://gmod/sound/weapons/p99/fireselect.wav.vsnd", 0.50f, 1f, ZSounds.UiPress );
+	}
+
+	private void Clear()
+	{
+		_digits = "";
+		// #103 #7: Authentic Clear sound (weapons/ins2/p80/m9_empty.wav)
+		ZMath.PlayMountedUi( "mount://gmod/sound/weapons/ins2/p80/m9_empty.wav.vsnd", 0.45f, 1f, ZSounds.UiDeny );
+	}
+
+	private void Submit()
+	{
+		var bomb = ZPlayer.ActiveBombKeypad;
+		int codeLen = GetCodeLength( bomb );
+		if ( !bomb.IsValid() || _digits.Length != codeLen ) return;
+		// #103 #7: Authentic Enter/Submit sound (weapons/tfa_ins2_sr25_eft/m14_empty.wav)
+		ZMath.PlayMountedUi( "mount://gmod/sound/weapons/tfa_ins2_sr25_eft/m14_empty.wav.vsnd", 0.55f, 1f, ZSounds.UiPress );
+		bool wasPlanted = bomb.IsPlanted;
+		bomb.SubmitCodeRpc( _digits );
+		if ( !wasPlanted )
+			ZPlayer.ActiveBombKeypad = null;
+		else
+			// #430 #17 & #432 #18: Wait 160ms for host sync before flashing red so correct defuse never flashes error!
+			_pendingVerifyAt = Time.Now + 0.16f;
+		_digits = "";
+	}
+
+	private void Close()
+	{
+		_digits = "";
+		_lastBomb = null;
+		_pendingVerifyAt = 0f;
+		_wrongFlashUntil = 0f;
+		ZPlayer.ActiveBombKeypad = null;
+	}
+
+	protected override void OnDestroy()
+	{
+		Close();
+	}
+
+	private static bool IsKeypadSessionValid( ZBombEntity b )
+	{
+		if ( !b.IsValid() || b.IsDefused ) return false;
+		var ply = ZPlayer.Local;
+		if ( !ply.IsValid() || !ply.Organism.IsValid() || !ply.Organism.Alive || ply.Organism.Otrub ) return false;
+		return ply.GetEyeTransform().Position.Distance( b.WorldPosition ) <= 155f;
+	}
+
+	protected override void OnUpdate()
+	{
+		var b = ZPlayer.ActiveBombKeypad;
+		if ( b is null && !_wasOpen ) return;
+		bool open = IsKeypadSessionValid( b );
+
+		// #116 T4: Fix stale _digits leak when ZPlayer clears ActiveBombKeypad on ESC/distance
+		if ( b != _lastBomb || !open )
+		{
+			_digits = "";
+			_wrongFlashUntil = 0f;
+			_pendingVerifyAt = 0f;
+		}
+		_lastBomb = open ? b : null;
+
+		if ( open && _pendingVerifyAt > 0f && Time.Now >= _pendingVerifyAt )
+		{
+			_pendingVerifyAt = 0f;
+			if ( b.IsValid() && b.IsPlanted && !b.IsDefused )
+				_wrongFlashUntil = Time.Now + 0.45f;
+		}
+
+		if ( b is not null && !open )
+		{
+			Close();
+		}
+		else if ( open )
+		{
+			if ( Input.EscapePressed )
+			{
+				ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_release.wav.vsnd", 0.38f, 0.9f, ZSounds.UiPress );
+				Close();
+				open = false;
+			}
+			else
+			{
+				int codeLen = GetCodeLength( b );
+				for ( int d = 0; d <= 9; d++ )
+				{
+					string k = d.ToString();
+					// #116 T4, #165 #4, #430 #17: Support top-row digits and all numpad key aliases
+					if ( Input.Keyboard.Pressed( k ) || Input.Keyboard.Pressed( $"kp_{k}" ) || Input.Keyboard.Pressed( $"pad_{k}" ) || Input.Keyboard.Pressed( $"numpad{k}" ) )
+						Press( k );
+				}
+				if ( Input.Keyboard.Pressed( "backspace" ) && _digits.Length > 0 )
+				{
+					_digits = _digits[..^1];
+					ZMath.PlayMountedUi( "mount://gmod/sound/weapons/ins2/p80/m9_empty.wav.vsnd", 0.35f, 1.05f, ZSounds.UiPress );
+				}
+				if ( (Input.Keyboard.Pressed( "enter" ) || Input.Keyboard.Pressed( "kp_enter" ) || Input.Keyboard.Pressed( "numpadenter" )) && _digits.Length == codeLen )
+					Submit();
+			}
+		}
+		if ( open != _wasOpen )
+		{
+			_wasOpen = open;
+			SetClass( "open", open );
+		}
+	}
+
+	protected override int BuildHash()
+	{
+		var b = ZPlayer.ActiveBombKeypad;
+		if ( !IsKeypadSessionValid( b ) ) return 0;
+		bool planted = b.IsPlanted;
+		bool ledBlink = planted && ((int)(Time.Now * (b.TimeRemaining < 10f ? 6f : 2.5f)) % 2 == 0);
+		int timeQ = planted ? (int)(b.TimeRemaining * 10f) : 0;
+		return HashCode.Combine( true, b.KnownMask ?? "", planted, b.IsDefused, timeQ, _digits, ledBlink, Time.Now < _wrongFlashUntil );
+	}
+}
+
+<root>
+	@if ( IsKeypadSessionValid( ZPlayer.ActiveBombKeypad ) )
+	{
+		var b = ZPlayer.ActiveBombKeypad;
+		int codeLen = GetCodeLength( b );
+		string mask = (b.KnownMask ?? new string( '*', codeLen )).PadRight( codeLen, '*' );
+		string shown = _digits.PadRight( codeLen, '_' );
+		bool ledOn = b.IsPlanted && ((int)(Time.Now * (b.TimeRemaining < 10f ? 6f : 2.5f)) % 2 == 0);
+		bool flashErr = Time.Now < _wrongFlashUntil && b.IsPlanted && !b.IsDefused;
+
+		<div class="kp-card @(flashErr ? "err" : "")">
+			<div class="kp-head">
+				<div class="kp-led @(b.IsPlanted ? (ledOn ? "on" : "armed") : "")"></div>
+				<label class="kp-title">@(b.IsPlanted ? "DEFUSE EXPLOSIVE" : $"SET {codeLen}-DIGIT ARM PIN")</label>
+			</div>
+			@if ( b.IsPlanted )
+			{
+				<label class="kp-timer">@($"{b.TimeRemaining:F1}s")</label>
+				<div class="kp-mask-row">
+					@for ( int i = 0; i < codeLen; i++ )
+					{
+						char ch = i < mask.Length ? mask[i] : '*';
+						bool known = ch != '*';
+						<label class="km-slot @(known ? "known" : "")">@ch</label>
+					}
+				</div>
+			}
+			else
+			{
+				<label class="kp-sub">@($"Enter any {codeLen} digits to arm the explosive.")</label>
+			}
+			<label class="kp-screen @(flashErr ? "err" : "")">@shown</label>
+			<div class="kp-pad">
+				<div class="kp-row">
+					<label class="kp-key" onclick=@(() => Press( "1" ))>1</label>
+					<label class="kp-key" onclick=@(() => Press( "2" ))>2</label>
+					<label class="kp-key" onclick=@(() => Press( "3" ))>3</label>
+				</div>
+				<div class="kp-row">
+					<label class="kp-key" onclick=@(() => Press( "4" ))>4</label>
+					<label class="kp-key" onclick=@(() => Press( "5" ))>5</label>
+					<label class="kp-key" onclick=@(() => Press( "6" ))>6</label>
+				</div>
+				<div class="kp-row">
+					<label class="kp-key" onclick=@(() => Press( "7" ))>7</label>
+					<label class="kp-key" onclick=@(() => Press( "8" ))>8</label>
+					<label class="kp-key" onclick=@(() => Press( "9" ))>9</label>
+				</div>
+				<div class="kp-row">
+					<label class="kp-key warn" onclick=@Clear>CLR</label>
+					<label class="kp-key" onclick=@(() => Press( "0" ))>0</label>
+					<label class="kp-key good @(_digits.Length < codeLen ? "disabled" : "")" onclick=@Submit>OK</label>
+				</div>
+			</div>
+			<label class="kp-close" onclick=@Close>CANCEL [ESC]</label>
+		</div>
+	}
+</root>

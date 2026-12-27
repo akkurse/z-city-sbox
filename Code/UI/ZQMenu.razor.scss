@@ -1,0 +1,28 @@
+@import "ZTheme.scss";
+
+ZQMenu {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+	z-index: 220;
+
+	.qmenu-canvas {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		pointer-events: none;
+	}
+
+	&.open {
+		pointer-events: all;
+
+		.qmenu-canvas {
+			pointer-events: all;
+		}
+	}
+}

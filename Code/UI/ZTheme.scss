@@ -1,0 +1,41 @@
+$bg-void: rgba(8, 9, 12, 0.94);
+$bg-panel: rgba(13, 14, 18, 0.90);
+$bg-card: rgba(22, 24, 30, 0.88);
+$bg-card-hover: rgba(36, 22, 24, 0.94);
+$bg-card-active: rgba(118, 16, 16, 0.55);
+
+$zframe-bg: rgba(25, 25, 30, 0.88);
+$zframe-wash: linear-gradient(180deg, rgba(25, 25, 30, 0.90) 0%, rgba(25, 25, 30, 0.88) 68%, rgba(102, 0, 0, 0.22) 100%);
+$zframe-border: rgba(155, 0, 0, 0.94);
+
+$border-subtle: rgba(255, 255, 255, 0.09);
+$border-strong: rgba(255, 255, 255, 0.18);
+$border-crimson: rgba(196, 28, 28, 0.72);
+
+$crimson: #c41c1c;
+$crimson-bright: #ef2e2e;
+$crimson-dark: #5e0d0d;
+
+$text-main: #eae8e3;
+$text-dim: #9aa0aa;
+$text-muted: #676c75;
+
+$good: #3fb262;
+$warn: #dfa028;
+$danger: #ef3333;
+$info: #4b94e8;
+
+$font-main: Bahnschrift, "Clear Sans ", Roboto, Arial, sans-serif;
+$font-mono: Consolas, "Courier New", monospace;
+$font-notify: Consolas, "Courier New", monospace;
+$font-pixel: "Ari-W9500", Consolas, monospace;
+$font-berserk: "Who asks Satan", Bahnschrift, sans-serif;
+
+@mixin z-scroll {
+	overflow-y: scroll;
+	min-height: 0;
+	flex-shrink: 1;
+	scrollbar-width: 8px;
+	scrollbar-color: rgba(155, 16, 16, 0.82) rgba(255, 255, 255, 0.06);
+	scrollbar-gutter: stable;
+}

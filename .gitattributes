@@ -1,0 +1,10 @@
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.zanim binary
+*.png binary
+*.ttf binary
+*.shader_c binary
+*.vsnd_c binary
+*.sound_c binary

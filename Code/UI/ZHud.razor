@@ -1,0 +1,2007 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	public static bool RoundEndOpen { get; private set; }
+	private static bool _reopenRtvRequested;
+
+	public static void ReopenRtvMenu()
+	{
+		_reopenRtvRequested = true;
+		ZPlayer.RtvMenuOpen = true;
+	}
+
+	private sealed class RoundSummaryRow
+	{
+		public string RpName { get; set; }
+		public string DisplayName { get; set; }
+		public string Role { get; set; }
+		public int RoleId { get; set; }
+		public int TeamId { get; set; }
+		public bool IsWinner { get; set; }
+		public bool IsAlive { get; set; }
+		public bool IsIncapacitated { get; set; }
+		public int Kills { get; set; }
+		public int Deaths { get; set; }
+		public bool IsBot { get; set; }
+		public string Cause { get; set; }
+		public string ColorHex { get; set; }
+	}
+
+	private string _lastSummaryJson = "";
+	private List<RoundSummaryRow> _summaryRows = new();
+	private string _lastRtvOptsJson = "";
+	private List<string> _rtvOptions = new();
+	private string _lastRtvVotesJson = "";
+	private Dictionary<string, int> _rtvVotes = new( StringComparer.OrdinalIgnoreCase );
+	private bool _rtvDismissed;
+	private bool _wasRtvOpen;
+	private bool _roundEndDismissed;
+	private string _myRtvVote = "";
+	private float _nextRtvVoteAt;
+	private float _nextWinnerBlipAt;
+	private string _lastRtvWinner = "";
+	private float _lastRtvHoverAt;
+
+	// Smooth HUD state (HUD-01..12, #136)
+	private float _selAlpha;
+	private float _magAlpha;
+	private float _hintAlpha;
+	private string _lastInteractHint = "";
+	private bool _wasFaked;
+	private float _fakeEnteredAt = -99f;
+	private bool _wasOtrub;
+	private float _otrubWakeAt = -99f;
+	private bool _wasNvgActive;
+	private float _nvgToggleAt = -99f;
+	private float _flashPeakStart = -99f;
+	private float _flashPeakDur;
+	private float _lastFlashRem;
+	private float _tunnelLerp;
+	private float _burnLerp;
+	private float _introStartAt = -99f;
+	private float _lastIntroUntil;
+	private int _lastIntroNonce = -1;
+	private ZRoundState _lastObservedRoundState = ZRoundState.Waiting;
+	private bool _introSuppressedByRoundEnd;
+	private bool _wasBombPlanted;
+	private float _bombPlantedBannerUntil;
+	private int _lastMoney = -1;
+	private int _moneyGainAmt;
+	private float _moneyGainUntil;
+
+	private ZNotifyEntry _lastTrackedNotify;
+	private int _lastRevealedChars;
+	private bool _wasAliveForNotify;
+	private bool _wasOtrubForNotify;
+
+	// Cached scene/player lookups & reusable buffers (zero per-frame Scene.GetAllComponents or LINQ!)
+	private ZPlayerData _cachedLocalPd;
+	private float _nextPdScanAt;
+	private float _nextBombScanAt;
+	private int _cachedReadyPlayers;
+	private float _nextReadyCountAt;
+	private readonly List<ZPlayerData> _cachedTraitorAllies = new();
+	private int _traitorAlliesHash;
+	private float _nextTraitorScanAt;
+	private bool _wasTraitorPanelOpen;
+	private bool _lastBlackoutFront;
+	private readonly List<(int Idx, ZWeaponItem Item, ZWeaponDef Def)>[] _selCols = [ new(), new(), new(), new(), new(), new() ];
+
+	private ZPlayerData GetCachedLocalPd( ZPlayer ply )
+	{
+		if ( ply is not null && ply.PlayerData.IsValid() )
+		{
+			_cachedLocalPd = ply.PlayerData;
+			return _cachedLocalPd;
+		}
+		if ( _cachedLocalPd.IsValid() ) return _cachedLocalPd;
+		if ( Time.Now >= _nextPdScanAt )
+		{
+			_nextPdScanAt = Time.Now + 0.5f;
+			_cachedLocalPd = ZPlayerData.Local;
+		}
+		return _cachedLocalPd.IsValid() ? _cachedLocalPd : null;
+	}
+
+	private void RefreshTraitorAllies()
+	{
+		_cachedTraitorAllies.Clear();
+		foreach ( var x in ZPlayerData.All() )
+		{
+			if ( x.IsValid() && x.Role == ZRole.Traitor )
+				_cachedTraitorAllies.Add( x );
+		}
+		_cachedTraitorAllies.Sort( static ( a, b ) =>
+		{
+			int c = (a.IsBot ? 1 : 0).CompareTo( b.IsBot ? 1 : 0 );
+			return c != 0 ? c : a.GameObject.Id.CompareTo( b.GameObject.Id );
+		} );
+		int h = _cachedTraitorAllies.Count;
+		for ( int i = 0; i < _cachedTraitorAllies.Count; i++ )
+		{
+			var a = _cachedTraitorAllies[i];
+			h = HashCode.Combine( h, a.GameObject.Id, a.IsAlive );
+		}
+		_traitorAlliesHash = h;
+	}
+
+	private static void PlayUiSnd( string mounted, string fallback, float vol, float pitch = 1f )
+		=> ZMath.PlayMountedUi( mounted, vol, pitch, fallback );
+
+	private static Color ToneToColor( ZNotifyTone t ) => t switch
+	{
+		ZNotifyTone.Warn => new Color( 0.96f, 0.76f, 0.32f ),
+		ZNotifyTone.Danger => new Color( 1f, 0.30f, 0.30f ),
+		ZNotifyTone.Good => new Color( 0.42f, 0.88f, 0.56f ),
+		ZNotifyTone.Info => new Color( 0.52f, 0.73f, 0.97f ),
+		ZNotifyTone.Traitor => new Color( 1f, 0.16f, 0.16f ),
+		_ => new Color( 0.93f, 0.92f, 0.89f )
+	};
+
+	protected override void OnDestroy()
+	{
+		ZPlayer.RtvMenuOpen = false;
+		ZPlayer.RoundEndMenuOpen = false;
+		RoundEndOpen = false;
+		_reopenRtvRequested = false;
+		_lastTrackedNotify = null;
+		_cachedLocalPd = null;
+		_cachedTraitorAllies.Clear();
+		_lastBlackoutFront = false;
+		_lastIntroNonce = -1;
+		_introSuppressedByRoundEnd = false;
+		_lastObservedRoundState = ZRoundState.Waiting;
+	}
+
+	protected override void OnUpdate()
+	{
+		float dt = Math.Clamp( Time.Delta, 0.001f, 0.1f );
+		ZNotify.Prune();
+
+		var gm = ZGameManager.Current;
+		var ply = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var org = ply is not null && ply.Organism.IsValid() ? ply.Organism : null;
+		var armor = ply is not null && ply.Armor.IsValid() ? ply.Armor : null;
+		var fake = ply is not null && ply.Fake.IsValid() ? ply.Fake : null;
+		var pd = GetCachedLocalPd( ply );
+		bool alive = ply is not null && org is not null && org.Alive;
+		bool otrub = alive && org.Otrub;
+		bool faked = alive && fake is { IsFaked: true };
+
+		// Track fake enter timestamp so RAGDOLL hint fades cleanly after 4s
+		if ( faked && !_wasFaked ) _fakeEnteredAt = Time.Now;
+		_wasFaked = faked;
+
+		// Track otrub wake-up fade (0.5s hold + 2.0s fade out per cl_screeneffects.lua:513)
+		if ( !otrub && _wasOtrub && alive ) _otrubWakeAt = Time.Now;
+		if ( !alive ) _otrubWakeAt = -99f;
+		_wasOtrub = otrub;
+
+		// Track NVG toggle transition flash
+		bool nvgNow = alive && armor?.NvgActive == true;
+		if ( nvgNow != _wasNvgActive && alive ) _nvgToggleAt = Time.Now;
+		_wasNvgActive = nvgNow;
+
+		// #451 #10 & #505: Track FlashBlind start & exact duration using clock-skew-safe GetFlashBlindRemaining()
+		float flashRem = alive && org is not null ? org.GetFlashBlindRemaining() : 0f;
+		if ( flashRem > 0.01f && flashRem > _lastFlashRem + 0.25f )
+		{
+			_flashPeakStart = Time.Now;
+			_flashPeakDur = Math.Clamp( flashRem, 0.45f, 8.0f );
+		}
+		if ( !alive || flashRem <= 0.01f )
+		{
+			_lastFlashRem = 0f;
+			_flashPeakStart = -99f;
+			_flashPeakDur = 0f;
+		}
+		else
+		{
+			_lastFlashRem = flashRem;
+		}
+
+		// #505: Smoothly lerped 2D consciousness/hypoxia/blood/pain-shock tunnel & active burn edge (strictly 0 when healthy; complements ZPlayer.Camera.cs Vignette)
+		float tunnelTarget = 0f;
+		if ( alive && !otrub && org is not null )
+		{
+			if ( org.Consciousness < 0.7f )
+				tunnelTarget = MathF.Max( tunnelTarget, Math.Clamp( (0.7f - org.Consciousness) * 5f, 0f, 1f ) );
+			if ( org.Blood < 3200f )
+				tunnelTarget = MathF.Max( tunnelTarget, Math.Clamp( (3200f - org.Blood) / 1400f * 0.65f, 0f, 0.65f ) );
+			if ( org.O2 < 18f )
+				tunnelTarget = MathF.Max( tunnelTarget, Math.Clamp( (18f - org.O2) / 14f * 0.68f, 0f, 0.68f ) );
+			float painPeak = MathF.Max( org.Pain, org.AvgPain );
+			if ( painPeak > 55f || org.Shock > 10f )
+			{
+				float pulse = 0.72f + 0.28f * ZMath.InOutSine( MathF.Abs( MathF.Cos( Time.Now * 2f ) ) );
+				float pAmt = painPeak > 55f ? Math.Clamp( (painPeak - 55f) / 100f * 0.48f, 0f, 0.48f ) : 0f;
+				float sAmt = org.Shock > 10f ? Math.Clamp( (org.Shock - 10f) / 25f * 0.45f, 0f, 0.45f ) : 0f;
+				tunnelTarget = MathF.Max( tunnelTarget, MathF.Max( pAmt, sAmt ) * pulse );
+			}
+		}
+		if ( !alive || otrub )
+		{
+			_tunnelLerp = 0f;
+		}
+		else
+		{
+			_tunnelLerp = ZMath.LerpFT( tunnelTarget > _tunnelLerp ? 0.35f : 0.04f, _tunnelLerp, tunnelTarget, dt );
+			if ( _tunnelLerp < 0.004f && tunnelTarget <= 0f ) _tunnelLerp = 0f;
+		}
+
+		float burnTarget = alive && !otrub && org is not null && org.GetBurnRemaining() > 0f
+			? (0.52f + 0.18f * MathF.Sin( Time.Now * 9f ))
+			: 0f;
+		if ( !alive || otrub )
+		{
+			_burnLerp = 0f;
+		}
+		else
+		{
+			_burnLerp = ZMath.LerpFT( burnTarget > _burnLerp ? 0.28f : 0.08f, _burnLerp, burnTarget, dt );
+			if ( _burnLerp < 0.005f && burnTarget <= 0f ) _burnLerp = 0f;
+		}
+
+		// Track Role Intro transitions cleanly (immune to 1-tick RoundEnd -> Preparing [Sync] lag)
+		var curRoundState = gm?.State ?? ZRoundState.Waiting;
+		if ( ZPlayer.RoleIntroNonce != _lastIntroNonce )
+		{
+			_lastIntroNonce = ZPlayer.RoleIntroNonce;
+			_lastIntroUntil = ZPlayer.RoleIntroUntil;
+			_introStartAt = Time.Now;
+			_introSuppressedByRoundEnd = false;
+		}
+		else if ( ZPlayer.RoleIntroUntil > Time.Now && ZPlayer.RoleIntroUntil != _lastIntroUntil )
+		{
+			_lastIntroUntil = ZPlayer.RoleIntroUntil;
+			_introStartAt = Time.Now;
+		}
+		if ( curRoundState == ZRoundState.RoundEnd && _lastObservedRoundState != ZRoundState.RoundEnd )
+		{
+			_introSuppressedByRoundEnd = true;
+			ZPlayer.StopRoleIntroAudio( 0.15f );
+		}
+		else if ( curRoundState != ZRoundState.RoundEnd )
+		{
+			_introSuppressedByRoundEnd = false;
+		}
+		_lastObservedRoundState = curRoundState;
+
+		// #432 #6: Force-close interactive menus when Otrub or Role Intro takes over
+		// Allow ChatInputOpen during Otrub so unconscious players can type /kill (normal speech stays blocked server-side)
+		bool introActive = Time.Now < ZPlayer.RoleIntroUntil && !_introSuppressedByRoundEnd;
+		if ( otrub || introActive )
+		{
+			if ( ZPlayer.GameMenuOpen ) ZPlayer.GameMenuOpen = false;
+			if ( ZPlayer.BuyMenuOpen ) ZPlayer.BuyMenuOpen = false;
+			if ( ZPlayer.InventoryMenuOpen ) ZPlayer.InventoryMenuOpen = false;
+			if ( ZPlayer.LootMenuOpen || ZPlayer.LootingTarget is not null )
+			{
+				ZPlayer.LootMenuOpen = false;
+				ZPlayer.LootingIsBody = false;
+				ZPlayer.LootingTarget = null;
+				ZPlayer.LootingItems.Clear();
+				ZPlayer.LootingTitle = "";
+			}
+			if ( ZPlayer.RadialMenuOpen ) ZPlayer.DismissRadialMenu();
+			if ( introActive && ZPlayer.ChatInputOpen ) ZPlayer.ChatInputOpen = false;
+		}
+		bool wakeHold = alive && !otrub && _otrubWakeAt > 0f && (Time.Now - _otrubWakeAt) < 2.4f;
+		bool blackoutFront = otrub || wakeHold || introActive;
+		if ( blackoutFront != _lastBlackoutFront )
+		{
+			_lastBlackoutFront = blackoutFront;
+			SetClass( "blackout-front", blackoutFront );
+		}
+
+		// #432 #9: Gate CStrike bomb scan strictly to CStrike mode at 4 Hz (0 LINQ allocs, 0 scans in other modes)
+		if ( gm.IsValid() && gm.ModeId == ZGameModeId.CStrike && Scene.IsValid() )
+		{
+			if ( Time.Now >= _nextBombScanAt )
+			{
+				_nextBombScanAt = Time.Now + 0.25f;
+				bool anyPlanted = false;
+				foreach ( var b in Scene.GetAllComponents<ZBombEntity>() )
+				{
+					if ( b.IsValid() && b.IsPlanted ) { anyPlanted = true; break; }
+				}
+				if ( anyPlanted && !_wasBombPlanted )
+					_bombPlantedBannerUntil = Time.Now + 5f;
+				_wasBombPlanted = anyPlanted;
+			}
+		}
+		else
+		{
+			_wasBombPlanted = false;
+		}
+
+		// Refresh Waiting player count at 2 Hz (zero LINQ, only while Waiting banner is relevant)
+		if ( gm.IsValid() && gm.State == ZRoundState.Waiting && gm.ModeId != ZGameModeId.Sandbox )
+		{
+			if ( Time.Now >= _nextReadyCountAt )
+			{
+				_nextReadyCountAt = Time.Now + 0.5f;
+				int ready = 0;
+				foreach ( var x in ZPlayerData.All() )
+				{
+					if ( x.IsValid() && !x.IsSpectator ) ready++;
+				}
+				_cachedReadyPlayers = ready;
+			}
+		}
+
+		// Refresh Traitor ally list only on panel open toggle or 1 Hz while open (zero per-frame LINQ/Scene scans)
+		if ( pd is not null && pd.Role == ZRole.Traitor && !otrub )
+		{
+			bool tpOpen = ZPlayer.TraitorPanelOpen;
+			if ( tpOpen != _wasTraitorPanelOpen || (tpOpen && Time.Now >= _nextTraitorScanAt) || (_cachedTraitorAllies.Count == 0 && Time.Now >= _nextTraitorScanAt) )
+			{
+				_wasTraitorPanelOpen = tpOpen;
+				_nextTraitorScanAt = Time.Now + 1.0f;
+				RefreshTraitorAllies();
+			}
+		}
+		else if ( _cachedTraitorAllies.Count > 0 )
+		{
+			_cachedTraitorAllies.Clear();
+			_traitorAlliesHash = 0;
+			_wasTraitorPanelOpen = false;
+		}
+
+		if ( pd.IsValid() && gm.IsValid() && gm.ModeId == ZGameModeId.CStrike )
+		{
+			if ( _lastMoney >= 0 && pd.Money > _lastMoney )
+			{
+				_moneyGainAmt = pd.Money - _lastMoney;
+				_moneyGainUntil = Time.Now + 2.4f;
+			}
+			_lastMoney = pd.Money;
+		}
+		else _lastMoney = -1;
+
+		// Smooth Weapon Selector fade (cl_weapon_selector.lua:65)
+		float selTarget = Time.Now < ZWeaponController.SelectorShowUntil
+			? Math.Clamp( ZWeaponController.SelectorShowUntil - Time.Now, 0f, 1f )
+			: 0f;
+		_selAlpha = ZMath.LerpFT( 0.2f, _selAlpha, selTarget, dt );
+		if ( _selAlpha < 0.005f && selTarget <= 0f ) _selAlpha = 0f;
+
+		// Smooth Mag-Check fade (0.2 in / 0.1 out per homigrad_base/shared.lua:933)
+		bool wantMag = alive && !otrub && Time.Now < ZWeaponController.MagCheckShowUntil;
+		float magTarget = wantMag ? Math.Clamp( (ZWeaponController.MagCheckShowUntil - Time.Now) / 0.9f, 0f, 1f ) : 0f;
+		_magAlpha = ZMath.LerpFT( wantMag ? 0.2f : 0.1f, _magAlpha, magTarget, dt );
+		if ( _magAlpha < 0.005f && !wantMag ) _magAlpha = 0f;
+
+		// Smooth EntHints fade (cl_hud.lua:678)
+		bool hasHint = alive && !otrub && !ZPlayer.AnyMenuOpen && ZConVars.ShowHints && !string.IsNullOrEmpty( ZPlayer.CurrentInteractHint );
+		if ( hasHint ) _lastInteractHint = ZPlayer.CurrentInteractHint;
+		_hintAlpha = ZMath.LerpFT( 0.1f, _hintAlpha, hasHint ? 1f : 0f, dt );
+		if ( _hintAlpha < 0.01f && !hasHint ) { _hintAlpha = 0f; _lastInteractHint = ""; }
+
+		// FIFO inner-monologue notifications (sh_notification.lua:215-376)
+		UpdateNotifyQueue( alive, otrub, org?.BrainNorm ?? 0f, org?.Pulse ?? 70f );
+
+		// RTV menu lifecycle & winner 1Hz blip (#103 #8, #124 #4)
+		if ( _reopenRtvRequested )
+		{
+			_reopenRtvRequested = false;
+			_rtvDismissed = false;
+			ZPlayer.RtvMenuOpen = true;
+		}
+		if ( gm.IsValid() && gm.RtvActive )
+		{
+			if ( Input.EscapePressed && ZPlayer.RtvMenuOpen )
+			{
+				DismissRtv();
+			}
+			else if ( _wasRtvOpen && !ZPlayer.RtvMenuOpen )
+			{
+				_rtvDismissed = true;
+			}
+			else if ( !_rtvDismissed )
+			{
+				ZPlayer.RtvMenuOpen = true;
+			}
+
+			string w = gm.RtvWinner ?? "";
+			if ( !string.IsNullOrEmpty( w ) )
+			{
+				if ( w != _lastRtvWinner )
+				{
+					_lastRtvWinner = w;
+					_nextWinnerBlipAt = Time.Now;
+				}
+				if ( Time.Now >= _nextWinnerBlipAt )
+				{
+					_nextWinnerBlipAt = Time.Now + 1.0f;
+					ZMath.PlayRtvBlip();
+				}
+			}
+			else
+			{
+				_lastRtvWinner = "";
+			}
+		}
+		else
+		{
+			if ( ZPlayer.RtvMenuOpen ) ZPlayer.RtvMenuOpen = false;
+			_rtvDismissed = false;
+			_myRtvVote = "";
+			_lastRtvWinner = "";
+		}
+		_wasRtvOpen = ZPlayer.RtvMenuOpen;
+
+		// #435 #2: Don't check AnyMenuOpen (which includes RoundEndMenuOpen!) so ESC cleanly closes RoundEnd
+		bool nonRoundEndModal = ZPlayer.GameMenuOpen || ZPlayer.BuyMenuOpen || ZPlayer.InventoryMenuOpen || ZPlayer.LootMenuOpen || ZPlayer.ChatInputOpen
+			|| ZPlayer.RadialMenuOpen || ZPlayer.RtvMenuOpen || ZPlayer.ActiveBombKeypad.IsValid();
+		if ( !gm.IsValid() || gm.State != ZRoundState.RoundEnd )
+			_roundEndDismissed = false;
+		else if ( Input.EscapePressed && !_roundEndDismissed && !nonRoundEndModal )
+			_roundEndDismissed = true;
+
+		RoundEndOpen = gm.IsValid() && gm.State == ZRoundState.RoundEnd && !_roundEndDismissed;
+		ZPlayer.RoundEndMenuOpen = RoundEndOpen;
+	}
+
+	private void UpdateNotifyQueue( bool alive, bool otrub, float brain, float pulse )
+	{
+		var cur = ZNotify.Current;
+		if ( cur != _lastTrackedNotify )
+		{
+			_lastTrackedNotify = cur;
+			_lastRevealedChars = 0;
+		}
+
+		// Otrub or death mid-typewriter cutoff using native ZNotify.CutoffActive (sh_notification.lua:302-322)
+		bool diedNow = _wasAliveForNotify && !alive;
+		bool knockedNow = !_wasOtrubForNotify && otrub;
+		_wasAliveForNotify = alive;
+		_wasOtrubForNotify = otrub;
+		if ( (knockedNow || diedNow) && cur is not null && !cur.Frozen )
+		{
+			string txt = cur.Text ?? "";
+			int shown = Math.Clamp( _lastRevealedChars, 0, txt.Length );
+			if ( shown > 0 && shown < txt.Length )
+				ZNotify.CutoffActive( txt[..shown] );
+			else
+				ZNotify.Clear();
+			return;
+		}
+
+		if ( cur is null || cur.Frozen || otrub || Time.Now < ZPlayer.RoleIntroUntil )
+			return;
+
+		string text = cur.Text ?? "";
+		float startedAt = cur.StartedAt > 0f ? cur.StartedAt : cur.CreatedAt;
+		int chars = ComputeTypewriterChars( text, startedAt, brain, pulse );
+		if ( chars > _lastRevealedChars && chars <= text.Length )
+		{
+			char ch = text[chars - 1];
+			if ( !char.IsWhiteSpace( ch ) )
+				ZMath.PlayNotifyPeep();
+			_lastRevealedChars = chars;
+		}
+	}
+
+	private static int ComputeTypewriterChars( string text, float startedAt, float brain, float pulse )
+	{
+		if ( string.IsNullOrEmpty( text ) ) return 0;
+		float rate = (brain > 0.1f || pulse < 50f) ? 0.18f : 0.06f;
+		float elapsed = MathF.Max( 0f, Time.Now - startedAt );
+		float acc = 0f;
+		int count = 0;
+		for ( int i = 0; i < text.Length; i++ )
+		{
+			acc += rate;
+			if ( text[i] == '.' ) acc += 0.18f;
+			count = i + 1;
+			if ( acc > elapsed ) break;
+		}
+		return Math.Clamp( count, 1, text.Length );
+	}
+
+	private static string CssFloat( float v ) => v.ToString( "0.##", System.Globalization.CultureInfo.InvariantCulture );
+
+	private static string FormatTime( float sec )
+	{
+		int s = Math.Max( 0, (int)MathF.Ceiling( sec ) );
+		return $"{s / 60:00}:{s % 60:00}";
+	}
+
+	private static string FormatTimeMs( float sec )
+	{
+		float cl = MathF.Max( 0f, sec );
+		int m = (int)(cl / 60f);
+		int s = (int)(cl % 60f);
+		int cs = (int)((cl - MathF.Floor( cl )) * 100f);
+		return $"{m:00}:{s:00}:{cs:00}";
+	}
+
+	private static string ToneClass( ZNotifyTone t ) => t switch
+	{
+		ZNotifyTone.Warn => "tone-warn",
+		ZNotifyTone.Danger => "tone-danger",
+		ZNotifyTone.Good => "tone-good",
+		ZNotifyTone.Info => "tone-info",
+		ZNotifyTone.Traitor => "tone-traitor",
+		_ => "tone-neutral"
+	};
+
+	private static string ColorCss( Color c ) => c.Hex;
+
+	private static string AdaptiveTargetShadow( Color c )
+		=> (c.r < 0.2f && c.g < 0.2f && c.b < 0.2f) ? "1px 1px 0 rgb(100, 100, 100)" : "1px 1px 0 #000000";
+
+	private static string ExactMagPhrase( ZWeaponItem item, ZWeaponDef def )
+	{
+		if ( item is null || def is null ) return ZWeaponController.MagCheckText ?? "";
+		if ( def.IsRevolver && def.Id != "weapon_osapb" )
+		{
+			int revCap = Math.Clamp( ZInventory.GetEffectiveClipSize( item, def ), 1, 6 );
+			return item.DrumRolled ? $"? / {revCap} (Spun)" : $"{item.Clip} / {revCap}";
+		}
+		// #430 #5 & #437 #4: Use effective mag capacity (extended mags/drums) + chamber slot (homigrad_base/shared.lua:942)
+		int clip = item.Clip + (item.Chambered ? 1 : 0);
+		int effCap = Math.Max( 1, ZInventory.GetEffectiveClipSize( item, def ) );
+		int max = effCap + (def.OpenBolt ? 0 : 1);
+		if ( clip <= 0 ) return "Empty";
+		if ( clip >= max ) return "Full";
+		if ( clip > max / 1.5f ) return "~ Full";
+		if ( clip > max / 3.5f ) return "~ Half";
+		return "~ Almost Empty";
+	}
+
+	private static string ResolveBulletIcon( ZWeaponDef def )
+	{
+		if ( def is null ) return null;
+		string path = def.Category == ZWeaponCategory.Shotgun
+			? "mount://gmod/materials/vgui/hud/bullets/buck_caliber.png.vtex"
+			: def.Category is ZWeaponCategory.Pistol or ZWeaponCategory.SMG or ZWeaponCategory.Revolver
+				? "mount://gmod/materials/vgui/hud/bullets/low_caliber.png.vtex"
+				: "mount://gmod/materials/vgui/hud/bullets/high_caliber.png.vtex";
+		return ZGModContent.ResolvePath( path );
+	}
+
+	private static float MedPoolMax( string id ) => id switch
+	{
+		"weapon_bandage_sh" => 40f,
+		"weapon_bigbandage_sh" => 150f,
+		"weapon_medkit_sh" => 80f,
+		"weapon_bloodbag" => 1f,
+		"weapon_matches" => 5f,
+		"weapon_traitor_poison_consumable" => 5f,
+		_ => 1f
+	};
+
+	private static (string RoleName, Color RoleCol, Color ObjCol) AuthenticIntroRole( ZGameModeId mode, ZHomicideSubMode sub, ZRole role )
+	{
+		if ( mode == ZGameModeId.Homicide )
+		{
+			var blue = new Color( 0f, 120f / 255f, 190f / 255f );
+			var red = new Color( 190f / 255f, 0f, 0f );
+			var purple = new Color( 158f / 255f, 0f, 190f / 255f );
+			if ( role == ZRole.Traitor )
+			{
+				string tn = sub switch
+				{
+					ZHomicideSubMode.WildWest => "The Killer",
+					ZHomicideSubMode.StateOfEmergency or ZHomicideSubMode.Hardcore => "a Traitor",
+					ZHomicideSubMode.SuicideLunatic => "a Shahid",
+					ZHomicideSubMode.SuperMario => "Traitor Mario",
+					_ => "a Murderer"
+				};
+				return (tn, red, red);
+			}
+			if ( role == ZRole.Gunman )
+			{
+				string gn = sub switch
+				{
+					ZHomicideSubMode.WildWest => "The Sheriff",
+					ZHomicideSubMode.SuperMario => "Hero Mario",
+					ZHomicideSubMode.StateOfEmergency or ZHomicideSubMode.Hardcore => "an Innocent",
+					_ => "a Bystander"
+				};
+				return (gn, blue, purple);
+			}
+			if ( role == ZRole.Innocent )
+			{
+				string bn = sub switch
+				{
+					ZHomicideSubMode.WildWest => "a Fellow Cowboy",
+					ZHomicideSubMode.SuperMario => "Innocent Mario",
+					ZHomicideSubMode.StateOfEmergency or ZHomicideSubMode.Hardcore => "an Innocent",
+					_ => "a Bystander"
+				};
+				return (bn, blue, Color.White);
+			}
+		}
+		var c = ZMath.RoleColor( role );
+		return (ZMath.RoleTitle( role ), c, Color.White);
+	}
+
+	private static string FormatRtvMapName( string mapName )
+	{
+		if ( string.Equals( mapName, "random", StringComparison.OrdinalIgnoreCase ) ) return "Random Map";
+		return ZMapLoader.ResolveWorkshopTitle( mapName );
+	}
+
+	private static string RtvMapBadge( string mapName )
+	{
+		if ( string.Equals( mapName, "random", StringComparison.OrdinalIgnoreCase ) ) return "RND";
+		if ( ZMapLoader.IsWorkshopMapIdent( mapName ) ) return "S&B";
+		int u = mapName.IndexOf( '_' );
+		return u > 0 && u <= 5 ? mapName[..u].ToUpperInvariant() : "MAP";
+	}
+
+	private void SyncSummary( string json )
+	{
+		if ( json == _lastSummaryJson ) return;
+		_lastSummaryJson = json ?? "";
+		try { _summaryRows = Json.Deserialize<List<RoundSummaryRow>>( _lastSummaryJson ) ?? new(); }
+		catch { _summaryRows = new(); }
+	}
+
+	private void SyncRtv( ZGameManager gm )
+	{
+		var oj = gm.RtvOptionsJson ?? "[]";
+		if ( oj != _lastRtvOptsJson )
+		{
+			_lastRtvOptsJson = oj;
+			try { _rtvOptions = Json.Deserialize<List<string>>( oj ) ?? new(); }
+			catch { _rtvOptions = new(); }
+		}
+		var vj = gm.RtvVotesJson ?? "{}";
+		if ( vj != _lastRtvVotesJson )
+		{
+			_lastRtvVotesJson = vj;
+			try
+			{
+				var raw = Json.Deserialize<Dictionary<string, int>>( vj );
+				_rtvVotes = raw is not null ? new( raw, StringComparer.OrdinalIgnoreCase ) : new( StringComparer.OrdinalIgnoreCase );
+			}
+			catch { _rtvVotes = new( StringComparer.OrdinalIgnoreCase ); }
+		}
+	}
+
+	private void HoverRtv()
+	{
+		if ( Time.Now - _lastRtvHoverAt < 0.08f ) return;
+		_lastRtvHoverAt = Time.Now;
+		PlayUiSnd( "mount://gmod/sound/shitty/tap-resonant.wav.vsnd", ZSounds.UiHover, 0.28f );
+	}
+
+	private void VoteMap( ZGameManager gm, string map )
+	{
+		if ( !string.IsNullOrEmpty( gm.RtvWinner ) ) return;
+		if ( Time.Now < _nextRtvVoteAt ) return;
+		_nextRtvVoteAt = Time.Now + 1.0f;
+		_myRtvVote = map;
+		ZMath.PlayRtvBlip();
+		gm.RequestVoteRtvRpc( map );
+	}
+
+	private void DismissRtv()
+	{
+		_rtvDismissed = true;
+		ZPlayer.RtvMenuOpen = false;
+		PlayUiSnd( "mount://gmod/sound/shitty/tap_release.wav.vsnd", ZSounds.UiPress, 0.40f, 0.88f );
+	}
+
+	protected override int BuildHash()
+	{
+		float now = Time.Now;
+		var ply = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var org = ply is not null && ply.Organism.IsValid() ? ply.Organism : null;
+		var inv = ply is not null && ply.Inventory.IsValid() ? ply.Inventory : null;
+		var armor = ply is not null && ply.Armor.IsValid() ? ply.Armor : null;
+		var wep = ply is not null && ply.Weapons.IsValid() ? ply.Weapons : null;
+		var fake = ply is not null && ply.Fake.IsValid() ? ply.Fake : null;
+		var pd = GetCachedLocalPd( ply );
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var spec = ZSpectator.Local.IsValid() ? ZSpectator.Local : null;
+
+		bool alive = ply is not null && org is not null && org.Alive;
+		bool otrub = alive && org.Otrub;
+		bool faked = alive && fake is { IsFaked: true };
+		bool aiming = alive && !otrub && !ZPlayer.AnyMenuOpen && wep is { IsReloading: false } && wep.AdsBlend > 0.85f && (ply.EffectiveAiming || ZWeaponController.DebugForceAds);
+		bool fistsRaised = wep?.FistsRaised ?? false;
+
+		// Quantize smooth overlays ONLY while active (returns 0 when idle/healthy -> 0 DOM rebuilds/sec!)
+		int tunnelQ = alive && !otrub && _tunnelLerp > 0.01f ? (int)(_tunnelLerp * 24f) : 0;
+		int burnQ = alive && !otrub && _burnLerp > 0.01f ? (int)(_burnLerp * 20f) : 0;
+		int selQ = _selAlpha > 0.01f ? (int)(_selAlpha * 24f) : 0;
+		int magQ = _magAlpha > 0.01f ? (int)(_magAlpha * 24f) : 0;
+		int hintQ = _hintAlpha > 0.01f ? (int)(_hintAlpha * 20f) : 0;
+		int nvgTransQ = alive && (now - _nvgToggleAt) < 0.44f ? (int)((now - _nvgToggleAt) * 20f) + 1 : 0;
+		int wakeQ = alive && !otrub && _otrubWakeAt > 0f && (now - _otrubWakeAt) < 2.55f ? (int)((now - _otrubWakeAt) * 16f) + 1 : 0;
+		int flashQ = alive && !otrub && org.GetFlashBlindRemaining() > 0.01f && _flashPeakStart > 0f && _flashPeakDur > 0.05f ? (int)((now - _flashPeakStart) * 20f) + 1 : 0;
+		int fearQ = ZPlayer.FearBlackoutUntil > now ? (int)((ZPlayer.FearBlackoutUntil - now) * 16f) + 1 : 0;
+		int introQ = now < ZPlayer.RoleIntroUntil && !_introSuppressedByRoundEnd ? (int)((ZPlayer.RoleIntroUntil - now) * 15f) + 1 : 0;
+
+		bool hasSwayOverlay = alive && !otrub && (armor?.NvgActive == true
+			|| (!ZConVars.GoProMode && (armor?.HasGasMask == true
+				|| string.Equals( armor?.FaceId, "mask1", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( armor?.FaceId, "mask2", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( armor?.HeadId, "helmet7", StringComparison.OrdinalIgnoreCase )
+				|| armor?.Head?.HasVisorOverlay == true)));
+		int swayQ = 0;
+		if ( hasSwayOverlay && ply is not null )
+		{
+			var vp1 = ply.ViewPunch1;
+			int sx = (int)MathF.Round( Math.Clamp( -vp1.roll * 6f, -36f, 36f ) );
+			int sy = (int)MathF.Round( Math.Clamp( -vp1.pitch * 6f, -36f, 36f ) );
+			if ( sx != 0 || sy != 0 ) swayQ = (sx * 100) + sy;
+		}
+
+		int targetQ = alive && !otrub && !ZPlayer.AnyMenuOpen && !string.IsNullOrEmpty( ZPlayer.CurrentTargetName )
+			? (int)(Math.Clamp( ZPlayer.CurrentTargetAlpha * 1.5f, 0f, 1f ) * 16f)
+			: 0;
+		int abilQ = alive && !otrub && !ZPlayer.AnyMenuOpen && !string.IsNullOrEmpty( ZPlayer.AbilityPrompt )
+			? (int)(Math.Clamp( ZPlayer.AbilityProgress, 0f, 1f ) * 24f)
+			: 0;
+		int fakeBannerQ = 0;
+		if ( alive && !otrub && faked && ZConVars.ShowHints )
+		{
+			float fakeAge = now - _fakeEnteredAt;
+			if ( fakeAge >= 0f && fakeAge < 4.55f )
+				fakeBannerQ = fakeAge > 3.5f ? 2 + (int)((4.55f - fakeAge) * 16f) : 1;
+		}
+		int doorPitchQ = 0;
+		if ( hintQ > 0 && Input.Down( "Walk" ) && ply is not null
+			&& (string.Equals( _lastInteractHint, "[E] Open Door", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( _lastInteractHint, "[E] Close Door", StringComparison.OrdinalIgnoreCase )) )
+		{
+			doorPitchQ = 1 + (int)MathF.Round( Math.Clamp( 1f - MathF.Abs( ply.LocalEyeAngles.pitch ) / 60f, 0.18f, 1f ) * 100f );
+		}
+
+		// Notification animation tick ONLY during fade-in, fade-out, frozen fade, or pain tremor (>10 pain)
+		var curN = ZNotify.Current;
+		int notifyAnimQ = 0;
+		if ( curN is not null )
+		{
+			float startedAt = curN.StartedAt > 0f ? curN.StartedAt : curN.CreatedAt;
+			float age = now - startedAt;
+			float rem = curN.Duration - age;
+			if ( curN.Frozen )
+				notifyAnimQ = (int)(MathF.Max( 0f, rem ) * 12f) + 1;
+			else if ( !otrub && now >= ZPlayer.RoleIntroUntil )
+			{
+				bool fading = age < 0.2f || rem < 0.85f;
+				bool tremor = (org?.AvgPain ?? 0f) > 10f;
+				if ( fading || tremor )
+					notifyAnimQ = (int)(now * 14f);
+			}
+		}
+
+		// Mode timers: ONLY tick when a timer is actually shown on screen (0 Hz in Homicide/Sandbox!)
+		int modeTimerQ = 0;
+		if ( gm is not null && !otrub )
+		{
+			if ( gm.ModeId == ZGameModeId.TDM && gm.State is ZRoundState.Preparing or ZRoundState.Active )
+				modeTimerQ = HashCode.Combine( (int)(MathF.Max( 0f, gm.TimeRemaining ) * 10f), gm.IsBuyWindowOpen, (int)MathF.Ceiling( gm.BuySecondsRemaining ), ply?.IsInBuyZone( gm ) ?? false, ZPlayer.BuyMenuOpen );
+			else if ( gm.ModeId is ZGameModeId.DM or ZGameModeId.ScugArena && gm.State == ZRoundState.Active && gm.IsAttackLocked )
+				modeTimerQ = (int)(MathF.Max( 0f, gm.AttackUnlockTime - now ) * 10f);
+			else if ( gm.ModeId == ZGameModeId.DM && gm.State == ZRoundState.Active )
+				modeTimerQ = HashCode.Combine( (int)MathF.Ceiling( gm.TimeRemaining ), (int)(gm.ZoneRadius / 52.5f) );
+			else if ( gm.ModeId == ZGameModeId.CStrike && gm.State is ZRoundState.Preparing or ZRoundState.Active )
+				modeTimerQ = HashCode.Combine( pd?.Money ?? 0, now < _moneyGainUntil ? (int)((_moneyGainUntil - now) * 12f) + 1 : 0, now < _bombPlantedBannerUntil, gm.IsBuyWindowOpen, (int)MathF.Ceiling( gm.BuySecondsRemaining ), ply?.IsInBuyZone( gm ) ?? false, ZPlayer.BuyMenuOpen );
+			else if ( gm.State == ZRoundState.RoundEnd && !_roundEndDismissed )
+				modeTimerQ = HashCode.Combine( (int)MathF.Ceiling( gm.TimeRemaining ), gm.RoundSummaryJson?.Length ?? 0, gm.NextModeId );
+			else if ( gm.RtvActive && !_rtvDismissed && ZPlayer.RtvMenuOpen )
+				modeTimerQ = HashCode.Combine( (int)MathF.Ceiling( MathF.Max( 0f, gm.RtvEndTime - now ) ), string.IsNullOrEmpty( gm.RtvWinner ) ? 0 : ((int)(now * 2f) & 1), gm.RtvVotesJson?.Length ?? 0 );
+			else if ( gm.ModeId != ZGameModeId.Homicide && gm.ModeId != ZGameModeId.HomicideFear && gm.ModeId != ZGameModeId.Sandbox && gm.State is ZRoundState.Preparing or ZRoundState.Active )
+				modeTimerQ = HashCode.Combine( (int)MathF.Ceiling( gm.TimeRemaining ), gm.WaveNumber, gm.CommanderPoints );
+		}
+
+		// Medicine HUD / Chemist bar / Spectator state (only when active)
+		int medQ = 0;
+		var activeDef = inv?.ActiveDef;
+		var activeItem = inv?.ActiveItem;
+		if ( alive && !otrub && activeItem is not null && (activeDef?.Category == ZWeaponCategory.Medicine || activeDef?.Id is "weapon_matches" or "weapon_traitor_poison_consumable") )
+			medQ = HashCode.Combine( activeItem.MedMode, (int)(activeItem.MedPool * 10f), (int)(activeItem.MedSub1 * 10f), (int)(activeItem.MedSub2 * 10f), (int)(activeItem.MedSub3 * 10f), (int)(activeItem.MedSub4 * 10f), activeItem.BloodBagType, wep?.IsMatchLit ?? false );
+
+		int chemQ = alive && !otrub && pd?.Role == ZRole.Traitor && pd.TraitorSubRole == ZTraitorSubRole.Chemist
+			? (int)(Math.Clamp( 1f - org.ChemistResistance, 0f, 1f ) * 100f)
+			: 0;
+
+		int specQ = !alive && spec is not null && gm?.State != ZRoundState.RoundEnd
+			? HashCode.Combine( spec.Mode, spec.TargetDisplayName ?? "", spec.TargetName ?? "", spec.TargetRpName ?? "" )
+			: 0;
+
+		int otrubKillQ = otrub ? (int)MathF.Round( ZPlayer.OtrubKillHoldProgress * 100f ) : 0;
+		int healthDbgQ = 0;
+		if ( ZConVars.DebugHealth && ZGameManager.IsAdminUiAllowed() && ply is not null && org is not null )
+		{
+			int dv1 = HashCode.Combine( (int)org.Blood, (int)org.O2, (int)(org.Consciousness * 100f), (int)org.Stamina, (int)org.Heartbeat, (int)MathF.Max( org.Pain, org.AvgPain ), (int)org.Shock, (int)(org.Temperature * 10f) );
+			int dv2 = HashCode.Combine( org.WoundCount, org.ArterialCount, (int)(org.InternalBleed * 10f), (int)(org.Pneumothorax * 100f), (int)(org.Analgesia * 100f), (int)(org.Adrenaline * 100f), org.HeartStop, org.Handcuffed );
+			int dv3 = HashCode.Combine( org.IsOnFire, (int)(org.BleedRate * 10f), org.BrokenRibs, (int)(org.Skull * 10f), (int)(org.BrainNorm * 100f), org.LArmDislocation, org.RArmDislocation, org.LLegDislocation );
+			int dv4 = HashCode.Combine( org.RLegDislocation, org.JawDislocation, ply.BandagedMask, ply.TourniquetMask, (int)(org.LArm * 10f), (int)(org.RArm * 10f), (int)(org.LLeg * 10f), (int)(org.RLeg * 10f) );
+			healthDbgQ = HashCode.Combine( dv1, dv2, dv3, dv4, org.Alive, org.Otrub );
+		}
+		var h1 = HashCode.Combine( alive, otrub, faked, aiming, wep?.HasLivePiPScope ?? false, wep?.HasLiveHoloLens ?? false, wep?.UsingBackupSight ?? false, HashCode.Combine( fistsRaised, otrubKillQ ) );
+		var h2 = HashCode.Combine( tunnelQ, burnQ, selQ, magQ, hintQ, nvgTransQ, wakeQ, flashQ );
+		var h3 = HashCode.Combine( fearQ, introQ, swayQ, targetQ, abilQ, fakeBannerQ, doorPitchQ, notifyAnimQ );
+		var h4 = HashCode.Combine( inv?.Revision ?? 0, armor?.ArmorRevision ?? 0, armor?.NvgActive ?? false, armor?.FaceVomited ?? false, org?.GodMode ?? false, org?.MaskVomited ?? false, org?.BerserkActive ?? false, (org?.Pain ?? 0f) > 100f );
+		var h5 = HashCode.Combine( ZNotify.Version, curN?.Text ?? "", curN?.Frozen ?? false, _lastRevealedChars, ZPlayer.SelectorPreviewIndex, ZPlayer.SelectorPreviewActive, ZPlayer.AnyMenuOpen, HashCode.Combine( ZScoreboard.IsOpen, ZKeybinds.Revision ) );
+		var h6 = HashCode.Combine( gm?.State ?? ZRoundState.Waiting, gm?.ModeId ?? ZGameModeId.Homicide, gm?.HomicideSubMode ?? ZHomicideSubMode.Standard, gm?.DefenseSubMode ?? ZDefenseSubMode.Standard, HashCode.Combine( gm?.RtvActive ?? false, gm?.RtvVotersCount ?? 0, gm?.RtvWinner ?? "" ), modeTimerQ, _cachedReadyPlayers, HashCode.Combine( _traitorAlliesHash, ZPlayer.RoleIntroNonce ) );
+		var h7 = HashCode.Combine( ZPlayer.TraitorPanelOpen, ZWeaponController.DebugForceAds, ZGameManager.IsAdminUiAllowed(), ZPlayer.AbilityPrompt ?? "", ZPlayer.CurrentInteractHint ?? "", ZPlayer.CurrentTargetName ?? "", ZConVars.AssistDot, ZConVars.ShowHints );
+		var h8 = HashCode.Combine(
+			ZConVars.GoProMode,
+			HashCode.Combine( ZMapLoader.IsLoadingMap, ZMapLoader.LoadingMapTarget, ZMapLoader.LoadingStatusText, ZMapLoader.LastMapLoadError, ZConVars.DebugHealth, healthDbgQ ),
+			_roundEndDismissed,
+			_rtvDismissed,
+			medQ,
+			chemQ,
+			specQ,
+			HashCode.Combine( pd?.Role ?? ZRole.None, pd?.RadioChannelTenths ?? 0, pd?.RadioEnabled ?? false, (pd?.ForgivePromptUntil ?? 0f) > now, ply?.FaceAccessory ?? "", ZPlayerVoice.LocalVoiceMode, HashCode.Combine( ply?.IsNoclip ?? false, ZConVars.SpawnEditorEnabled, ZConVars.SpawnEditorKind, ZConVars.SpawnEditorFilterOnly, gm?.SyncedCustomSpawnsJson?.Length ?? 0 ) ) );
+		return HashCode.Combine( HashCode.Combine( h1, h2, h3, h4 ), HashCode.Combine( h5, h6, h7, h8 ) );
+	}
+	private static string HealthDebugPartClass( float dmg, bool disloc = false, bool amp = false, bool artery = false )
+	{
+		if ( amp ) return "part amp";
+		if ( artery || dmg >= 0.9f ) return "part crit";
+		if ( disloc || dmg >= 0.35f ) return "part warn";
+		if ( dmg > 0.05f ) return "part mild";
+		return "part ok";
+	}
+	private static string HealthDebugBarPct( float val, float max )
+		=> $"{Math.Clamp( val / Math.Max( max, 0.001f ) * 100f, 0f, 100f ).ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )}%";
+}
+
+<root>
+	@{
+		var ply = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var org = ply is not null && ply.Organism.IsValid() ? ply.Organism : null;
+		var inv = ply is not null && ply.Inventory.IsValid() ? ply.Inventory : null;
+		var armor = ply is not null && ply.Armor.IsValid() ? ply.Armor : null;
+		var wep = ply is not null && ply.Weapons.IsValid() ? ply.Weapons : null;
+		var fake = ply is not null && ply.Fake.IsValid() ? ply.Fake : null;
+		var pd = GetCachedLocalPd( ply );
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var spec = ZSpectator.Local.IsValid() ? ZSpectator.Local : null;
+		bool alive = ply is not null && org is not null && org.Alive;
+		bool otrub = alive && org.Otrub;
+		bool faked = alive && fake is { IsFaked: true };
+		var activeDef = inv?.ActiveDef;
+		var activeItem = inv?.ActiveItem;
+		var opticAtt = ZGModCatalog.GetAttachment( inv?.ActiveOpticId );
+		bool aiming = alive && !otrub && !ZPlayer.AnyMenuOpen && wep is { IsReloading: false } && wep.AdsBlend > 0.85f && (ply.EffectiveAiming || ZWeaponController.DebugForceAds);
+		bool scoped = aiming && !(wep?.HasLivePiPScope ?? false) && !(wep?.UsingBackupSight ?? false) && ((opticAtt?.IsScope ?? false) || (activeDef?.HasOptic ?? false) || (activeItem?.HasOptic ?? false));
+		// #147 #3: never draw fake 2D red dot over iron sight attachments (ironsight1..4)
+		bool isActualHolo = ZAttachmentExactData.TryGet( inv?.ActiveOpticId, out var oEx )
+			? (!oEx.IsOptic && !string.IsNullOrEmpty( oEx.HoloMat ))
+			: (opticAtt is { IsScope: false } && !(inv?.ActiveOpticId?.StartsWith( "ironsight", StringComparison.OrdinalIgnoreCase ) ?? false));
+		bool holoAds = aiming && !scoped && !(wep?.HasLiveHoloLens ?? false) && isActualHolo;
+
+		bool goPro = ZConVars.GoProMode;
+		string faceAcc = ply?.FaceAccessory ?? "";
+		bool hasBandanaVignette = alive && !goPro && armor?.Face is null && armor?.Eyes is null
+			&& (string.Equals( faceAcc, "bandana", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( faceAcc, "bandana colorable", StringComparison.OrdinalIgnoreCase ));
+
+		// HUD-07 & #505: Smoothly lerped black consciousness/hypoxia/blood/pain-shock tunnel (cl_screeneffects.lua:355-418); strictly 0 when healthy
+		float combinedDark = alive && !otrub ? Math.Clamp( _tunnelLerp, 0f, 0.95f ) * ZPlayer.VisualEffectStrengthMul : 0f;
+		float burnEdge = alive && !otrub ? Math.Clamp( _burnLerp, 0f, 0.72f ) * ZPlayer.VisualEffectStrengthMul : 0f;
+
+		// NVG/visor ViewPunch1 sway (#225, sh_armorstuff.lua:604)
+		var vp1 = ply is not null ? ply.ViewPunch1 : Angles.Zero;
+		float swayX = Math.Clamp( -vp1.roll * 6f, -36f, 36f );
+		float swayY = Math.Clamp( -vp1.pitch * 6f, -36f, 36f );
+		float nvgTransBlack = alive && (Time.Now - _nvgToggleAt) < 0.42f ? Math.Clamp( 1f - (Time.Now - _nvgToggleAt) / 0.42f, 0f, 0.72f ) : 0f;
+
+		// Smooth otrub wake-up fade (0.5s black hold + 2.0s fade out per cl_screeneffects.lua:513)
+		float otrubWakeOp = 0f;
+		if ( alive && !otrub && _otrubWakeAt > 0f )
+		{
+			float dtWake = Time.Now - _otrubWakeAt;
+			if ( dtWake < 0.5f ) otrubWakeOp = 1f;
+			else if ( dtWake < 2.5f ) otrubWakeOp = Math.Clamp( 1f - (dtWake - 0.5f) / 2.0f, 0f, 1f );
+		}
+
+		// #451 #10 & #505: Duration-scaled flashbang blinding white-out (smooth fade to 0 before FlashBlindUntil expires; zero pop on 1.2s NeedPunch)
+		float flashWhiteOp = 0f;
+		if ( alive && !otrub && org.GetFlashBlindRemaining() > 0.01f && _flashPeakStart > 0f && _flashPeakDur > 0.05f )
+		{
+			float dtFlash = Time.Now - _flashPeakStart;
+			float hold = MathF.Min( 0.55f, _flashPeakDur * 0.25f );
+			float fadeEnd = MathF.Min( 2.6f, _flashPeakDur * 0.95f );
+			float fadeSpan = MathF.Max( 0.2f, fadeEnd - hold );
+			if ( dtFlash >= 0f && dtFlash < fadeEnd )
+				flashWhiteOp = (dtFlash < hold ? 0.94f : Math.Clamp( (1f - (dtFlash - hold) / fadeSpan) * 0.94f, 0f, 0.94f )) * ZPlayer.VisualEffectStrengthMul;
+		}
+
+		bool showMedHud = alive && !otrub && !ZPlayer.AnyMenuOpen && activeDef?.Category == ZWeaponCategory.Medicine && activeItem is not null;
+		bool hasBottomModeBar = gm.IsValid() && !otrub && (
+			(gm.ModeId is ZGameModeId.TDM or ZGameModeId.Defense && gm.State is ZRoundState.Preparing or ZRoundState.Active)
+			|| (gm.ModeId == ZGameModeId.DM && gm.State == ZRoundState.Active && !gm.IsAttackLocked)
+			|| (!alive && spec is not null && gm.State != ZRoundState.RoundEnd));
+	}
+
+	@* 1. Equipment, Consciousness Tunnel & Optic Overlays *@
+	@if ( alive && !otrub )
+	{
+		if ( combinedDark > 0.01f )
+		{
+			string dmgTex = ZGModContent.ResolvePath( "mount://gmod/materials/zcity/neurotrauma/damageoverlay.png.vtex" );
+			@if ( !string.IsNullOrEmpty( dmgTex ) )
+			{
+				<div class="overlay-tunnel-tex" style="background-image: url('@dmgTex'); opacity: @CssFloat( combinedDark );"></div>
+			}
+			else
+			{
+				<div class="overlay-tunnel" style="opacity: @CssFloat( combinedDark );"></div>
+			}
+		}
+		if ( burnEdge > 0.01f )
+		{
+			<div class="overlay-burn" style="opacity: @CssFloat( burnEdge );"></div>
+		}
+
+		if ( armor?.NvgActive == true )
+		{
+			var nvgTex = ZGModContent.ResolvePath( ZGModAssets.OverlayNvg );
+			<div class="overlay-nvg"></div>
+			@if ( !string.IsNullOrEmpty( nvgTex ) )
+			{
+				<div class="overlay-tex sway" style="background-image: url('@nvgTex'); opacity: 0.92; left: @(CssFloat( swayX ))px; top: @(CssFloat( swayY ))px;"></div>
+			}
+		}
+		if ( nvgTransBlack > 0.02f )
+		{
+			<div class="overlay-otrub" style="opacity: @CssFloat( nvgTransBlack );"></div>
+		}
+
+		@* HUD-07 & #225: Stack Face and Head overlays independently; hide face overlays in GoPro mode *@
+		if ( !goPro )
+		{
+			string faceId = armor?.FaceId ?? "";
+			string headId = armor?.HeadId ?? "";
+			bool hasAnyFaceMask = armor?.HasGasMask == true
+				|| string.Equals( faceId, "mask1", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( faceId, "mask2", StringComparison.OrdinalIgnoreCase );
+
+			if ( armor?.HasGasMask == true )
+			{
+				var gmTex = ZGModContent.ResolvePath( ZGModAssets.OverlayGasMask );
+				@if ( !string.IsNullOrEmpty( gmTex ) )
+				{
+					<div class="overlay-tex sway" style="background-image: url('@gmTex'); left: @(CssFloat( swayX * 0.6f ))px; top: @(CssFloat( swayY * 0.6f ))px;"></div>
+				}
+				else
+				{
+					<div class="overlay-gasmask"></div>
+				}
+			}
+			else if ( string.Equals( faceId, "mask1", StringComparison.OrdinalIgnoreCase ) || string.Equals( faceId, "mask2", StringComparison.OrdinalIgnoreCase ) )
+			{
+				var narrowTex = ZGModContent.ResolvePath( "mount://gmod/materials/sprites/tex_jack_hmcd_narrow.vtf.vtex" );
+				@if ( !string.IsNullOrEmpty( narrowTex ) )
+				{
+					<div class="overlay-tex sway" style="background-image: url('@narrowTex'); left: @(CssFloat( swayX * 0.5f ))px; top: @(CssFloat( swayY * 0.5f ))px;"></div>
+				}
+				else
+				{
+					<div class="overlay-visor"></div>
+				}
+			}
+
+			bool maskVomited = org.MaskVomited || (armor?.FaceVomited == true);
+			if ( hasAnyFaceMask && maskVomited )
+			{
+				var vomitTex = ZGModContent.ResolvePath( "mount://gmod/materials/overlays/brainhemorrhageoverlay.png.vtex" );
+				<div class="overlay-vomit"></div>
+				@if ( !string.IsNullOrEmpty( vomitTex ) )
+				{
+					<div class="overlay-tex" style="background-image: url('@vomitTex'); opacity: 0.78;"></div>
+				}
+			}
+
+			if ( string.Equals( headId, "helmet7", StringComparison.OrdinalIgnoreCase ) || (armor?.Head?.HasVisorOverlay == true) )
+			{
+				var helmTex = ZGModContent.ResolvePath( "mount://gmod/materials/sprites/tex_jack_hmcd_helmover.vtf.vtex" );
+				@if ( !string.IsNullOrEmpty( helmTex ) )
+				{
+					<div class="overlay-tex sway" style="background-image: url('@helmTex'); left: @(CssFloat( swayX * 0.5f ))px; top: @(CssFloat( swayY * 0.5f ))px;"></div>
+				}
+				else
+				{
+					<div class="overlay-visor"></div>
+				}
+			}
+
+			if ( hasBandanaVignette )
+			{
+				var respTex = ZGModContent.ResolvePath( ZGModAssets.OverlayRespirator );
+				@if ( !string.IsNullOrEmpty( respTex ) )
+				{
+					<div class="overlay-tex" style="background-image: url('@respTex'); opacity: 0.55;"></div>
+				}
+			}
+		}
+
+		if ( flashWhiteOp > 0.01f )
+		{
+			<div class="overlay-flashbang" style="opacity: @CssFloat( flashWhiteOp );"></div>
+		}
+
+		if ( scoped )
+		{
+			var scopeTex = ZGModContent.ResolvePath( opticAtt?.Reticle ?? ZGModAssets.ScopeReticle );
+			<div class="overlay-scope">
+				<div class="scope-ring">
+					@if ( !string.IsNullOrEmpty( scopeTex ) )
+					{
+						<div class="scope-img" style="background-image: url('@scopeTex');"></div>
+					}
+					else
+					{
+						<div class="scope-h"></div>
+						<div class="scope-v"></div>
+						<div class="scope-dot"></div>
+					}
+				</div>
+			</div>
+		}
+		else if ( holoAds )
+		{
+			var holoTex = ZGModContent.ResolvePath( opticAtt?.Reticle );
+			<div class="holo-reticle">
+				@if ( !string.IsNullOrEmpty( holoTex ) )
+				{
+					<div class="holo-img" style="background-image: url('@holoTex');"></div>
+				}
+				else
+				{
+					<div class="holo-dot"></div>
+				}
+			</div>
+		}
+		else if ( !aiming && !ZPlayer.AnyMenuOpen && activeDef?.Category == ZWeaponCategory.Medicine )
+		{
+			<div class="med-cross">
+				<div class="mc-h"></div>
+				<div class="mc-v"></div>
+			</div>
+		}
+		else if ( !aiming && !ZPlayer.AnyMenuOpen && (ZConVars.AssistDot || (activeDef?.Id == "weapon_hands_sh" && !(wep?.FistsRaised ?? false) && (!string.IsNullOrEmpty( ZPlayer.CurrentInteractHint ) || !string.IsNullOrEmpty( ZPlayer.CurrentTargetName )))) )
+		{
+			<div class="center-cross">
+				<div class="cc-h"></div>
+				<div class="cc-v"></div>
+			</div>
+		}
+	}
+
+	@* 2. Mode-Specific HUDs (HUD-11: zero Homicide phase-pill clutter; clean Waiting banner; authentic TDM/DM/CStrike/Defense HUDs) *@
+	@if ( gm.IsValid() && !otrub )
+	{
+		@if ( gm.State == ZRoundState.Waiting && gm.ModeId != ZGameModeId.Sandbox && !ZPlayer.AnyMenuOpen && !ZScoreboard.IsOpen && !RoundEndOpen && !gm.RtvActive && _selAlpha <= 0.15f )
+		{
+			int readyPlayers = _cachedReadyPlayers;
+			<div class="top-bar">
+				<div class="phase-pill">
+					<label class="mode-name">@ZMath.GameModeFullTitle( gm.ModeId, gm.HomicideSubMode, gm.DefenseSubMode ).ToUpper()</label>
+					<div class="sep"></div>
+					<label class="timer warn">@($"WAITING FOR PLAYERS ({readyPlayers}/2+)")</label>
+				</div>
+				@if ( ZConVars.ShowHints )
+				{
+					<label class="waiting-sub">@($"[{ZKeybinds.GetKeyLabel( "GameMenu" )}] Appearance, Binds & Settings · [{ZKeybinds.GetKeyLabel( "Score" )}] Scoreboard")</label>
+				}
+			</div>
+		}
+
+		bool showTopPill = gm.ModeId != ZGameModeId.Homicide && gm.ModeId != ZGameModeId.HomicideFear && gm.ModeId != ZGameModeId.Sandbox
+			&& gm.State is ZRoundState.Preparing or ZRoundState.Active
+			&& _selAlpha <= 0.15f
+			&& (gm.ModeId is ZGameModeId.Coop or ZGameModeId.Riot or ZGameModeId.GangWars or ZGameModeId.CrisisResponse or ZGameModeId.HL2DM or ZGameModeId.Pathowogen or ZGameModeId.Superfighters);
+		@if ( showTopPill )
+		{
+			<div class="top-bar">
+				<div class="phase-pill">
+					<label class="mode-name">@ZMath.GameModeFullTitle( gm.ModeId, gm.HomicideSubMode, gm.DefenseSubMode ).ToUpper()</label>
+					<div class="sep"></div>
+					@if ( gm.State == ZRoundState.Preparing )
+					{
+						<label class="timer warn">@($"PREP {FormatTime( gm.TimeRemaining )}")</label>
+					}
+					else if ( gm.State == ZRoundState.Active )
+					{
+						<label class="timer">@FormatTime( gm.TimeRemaining )</label>
+					}
+					@if ( gm.ModeId == ZGameModeId.Coop && gm.WaveNumber > 0 )
+					{
+						<div class="sep"></div>
+						<label class="sub-tag">@($"SECTOR {gm.WaveNumber}")</label>
+					}
+				</div>
+			</div>
+		}
+
+		@* TDM bottom-center timer + prep buy hint (cl_tdm.lua:48-58; lifted when spectating so spec-bar never collides) *@
+		@if ( gm.ModeId == ZGameModeId.TDM && gm.State is ZRoundState.Preparing or ZRoundState.Active )
+		{
+			bool specShift = !alive && spec is not null;
+			@if ( alive && gm.IsBuyWindowOpen && ply.IsInBuyZone( gm ) && !showMedHud && !ZPlayer.GameMenuOpen && !ZPlayer.BuyMenuOpen )
+			{
+				int buySec = Math.Max( 0, (int)MathF.Ceiling( gm.BuySecondsRemaining ) );
+				<label class="mode-bottom-hint">@($"BUY ZONE · Press [{ZKeybinds.GetKeyLabel( "FireMode" )}] or [{ZKeybinds.GetKeyLabel( "BuyMenu" )}] to open Buy Menu ({buySec}s)")</label>
+			}
+			<label class="mode-bottom-timer @(specShift ? "spec-shift" : "")">@FormatTimeMs( gm.TimeRemaining )</label>
+		}
+
+		@* CStrike: $money at left 10% top 50%, rising +$amt popup, buy menu prompt, 5s top-center "BOMB HAS BEEN PLANTED" (cl_cstrike.lua:120-134, cl_tdm.lua:53) *@
+		@if ( gm.ModeId == ZGameModeId.CStrike && gm.State is ZRoundState.Preparing or ZRoundState.Active )
+		{
+			@if ( alive && gm.IsBuyWindowOpen && ply.IsInBuyZone( gm ) && !showMedHud && !ZPlayer.GameMenuOpen && !ZPlayer.BuyMenuOpen )
+			{
+				int buySec = Math.Max( 0, (int)MathF.Ceiling( gm.BuySecondsRemaining ) );
+				<label class="mode-bottom-hint">@($"BUY ZONE · Press [{ZKeybinds.GetKeyLabel( "FireMode" )}] or [{ZKeybinds.GetKeyLabel( "BuyMenu" )}] to open Buy Menu ({buySec}s)")</label>
+			}
+			@if ( pd.IsValid() )
+			{
+				<div class="cs-money-wrap">
+					<label class="cs-money">@($"${pd.Money}")</label>
+					@if ( Time.Now < _moneyGainUntil && _moneyGainAmt > 0 )
+					{
+						float gOp = Math.Clamp( (_moneyGainUntil - Time.Now) / 1.2f, 0f, 1f );
+						<label class="cs-gain" style="opacity: @CssFloat( gOp );">@($"+${_moneyGainAmt}")</label>
+					}
+				</div>
+			}
+			@if ( Time.Now < _bombPlantedBannerUntil )
+			{
+				<div class="cs-bomb-banner @(_selAlpha > 0.15f ? "lower" : "")">
+					<label class="cs-bomb-txt">BOMB HAS BEEN PLANTED</label>
+				</div>
+			}
+		}
+
+		@* Defense: wave / commander points at bottom-center (cl_defense.lua:45) *@
+		@if ( gm.ModeId == ZGameModeId.Defense && gm.State is ZRoundState.Preparing or ZRoundState.Active )
+		{
+			bool specShift = !alive && spec is not null;
+			<div class="def-bottom @(specShift ? "spec-shift" : "")">
+				<label class="def-wave">@(gm.State == ZRoundState.Preparing ? $"Next wave in {FormatTime( gm.TimeRemaining )}" : $"WAVE {Math.Max( 1, gm.WaveNumber )} · {FormatTime( gm.TimeRemaining )}")</label>
+				@if ( alive && pd.IsValid() && pd.Role == ZRole.Commander )
+				{
+					<label class="def-pts">@($"COMMANDER SUPPLY POINTS: {gm.CommanderPoints} PTS ([{ZKeybinds.GetKeyLabel( "RadialMenu" )}] Q-Menu / [{ZKeybinds.GetKeyLabel( "GameMenu" )}] Shop)")</label>
+				}
+			</div>
+		}
+
+		@* DM & ScugArena 20s weapon-lock red countdown (cl_dm.lua:106-110, cl_arena.lua) *@
+		@if ( gm.ModeId is ZGameModeId.DM or ZGameModeId.ScugArena && gm.State == ZRoundState.Active && gm.IsAttackLocked )
+		{
+			<div class="scug-countdown">
+				<label class="scug-num">@FormatTimeMs( gm.AttackUnlockTime - Time.Now )</label>
+				<label class="scug-lbl">WEAPONS UNLOCK IN</label>
+			</div>
+		}
+		else if ( gm.ModeId == ZGameModeId.DM && gm.State == ZRoundState.Active )
+		{
+			<label class="mode-bottom-hint">@($"ZONE {(int)(gm.ZoneRadius / 52.5f)}m · {FormatTime( gm.TimeRemaining )}")</label>
+		}
+	}
+
+	@* 2c. Map Loading Banner *@
+	@if ( ZMapLoader.IsLoadingMap )
+	{
+		<div class="map-loading-banner">
+			<label class="mlb-txt">LOADING MAP...</label>
+		</div>
+	}
+
+	@* 3. Authentic 6-Column Z-City Weapon Selector (HUD-11, #136 #1: two-step SelectorPreviewIndex, CanSelectIndex filter, smooth fade) *@
+	@if ( alive && !otrub && !aiming && !ZPlayer.AnyMenuOpen && !ZScoreboard.IsOpen && !RoundEndOpen && !(gm?.RtvActive ?? false) && Time.Now >= ZPlayer.RoleIntroUntil && org.Pain <= 100f && _selAlpha > 0.01f && inv is not null )
+	{
+		inv.EnsureClientSynced();
+		bool previewing = ZPlayer.SelectorPreviewActive;
+		int highlightIdx = previewing ? ZPlayer.SelectorPreviewIndex : inv.ActiveIndex;
+		<div class="weapon-selector-wrap" style="opacity: @CssFloat( _selAlpha );">
+			<div class="weapon-selector">
+				@for ( int s = 0; s < 6; s++ )
+				{
+					int slot = s;
+					var colItems = _selCols[slot];
+					colItems.Clear();
+					for ( int i = 0; i < inv.Items.Count; i++ )
+					{
+						if ( !inv.CanSelectIndex( i ) ) continue;
+						var it = inv.Items[i];
+						var d = ZWeaponDatabase.Get( it.WeaponId );
+						if ( d is not null && ZMath.GetDisplaySlot( d ) == slot )
+							colItems.Add( (i, it, d) );
+					}
+					if ( colItems.Count == 0 ) continue;
+
+					<div class="sel-col">
+						<label class="sel-num">@(slot + 1)</label>
+						<div class="sel-items">
+							@foreach ( var entry in colItems )
+							{
+								bool act = entry.Idx == highlightIdx;
+								bool eq = previewing && entry.Idx == inv.ActiveIndex && entry.Idx != highlightIdx;
+								string ico = act ? ZGModContent.ResolveWeaponIcon( entry.Def.Id ) : null;
+								bool hasIco = act && !string.IsNullOrEmpty( ico );
+								<div class="sel-item @(act ? "active" : "") @(hasIco ? "has-icon" : "") @(eq ? "equipped" : "")">
+									<label class="sel-name">@entry.Def.Name</label>
+									@if ( hasIco )
+									{
+										<div class="sel-icon" style="background-image: url('@ico');"></div>
+									}
+								</div>
+							}
+						</div>
+					</div>
+				}
+			</div>
+			@if ( previewing && ZConVars.ShowHints )
+			{
+				<label class="sel-confirm-hint">LMB: EQUIP · RMB: CANCEL</label>
+			}
+		</div>
+	}
+
+	@* 4. Target ID (HUD-04), Role Ability (HUD-05), & Borderless EntHints (HUD-05) *@
+	@if ( alive && !otrub && !ZPlayer.AnyMenuOpen )
+	{
+		@if ( !string.IsNullOrEmpty( ZPlayer.CurrentTargetName ) )
+		{
+			float tAlpha = Math.Clamp( ZPlayer.CurrentTargetAlpha * 1.5f, 0f, 1f );
+			<div class="target-id-wrap" style="opacity: @CssFloat( tAlpha );">
+				<label class="target-name" style="color: @ColorCss( ZPlayer.CurrentTargetColor ); text-shadow: @AdaptiveTargetShadow( ZPlayer.CurrentTargetColor );">@ZPlayer.CurrentTargetName</label>
+			</div>
+		}
+
+		@if ( !string.IsNullOrEmpty( ZPlayer.AbilityPrompt ) )
+		{
+			<div class="ability-floating">
+				<label class="ability-lbl">@ZPlayer.AbilityPrompt</label>
+				@if ( ZPlayer.AbilityProgress > 0.01f )
+				{
+					<div class="ability-sweep">
+						<div class="ability-sweep-fill" style="width: @((Math.Clamp( ZPlayer.AbilityProgress, 0f, 1f ) * 100f).ToString( "F0", System.Globalization.CultureInfo.InvariantCulture ))%;"></div>
+					</div>
+				}
+			</div>
+		}
+
+		@if ( _hintAlpha > 0.01f && !string.IsNullOrEmpty( _lastInteractHint ) )
+		{
+			string h = _lastInteractHint;
+			// #432 #5 & #437 #2: Strict matching so [LOCKED]/[JAMMED] doors, Door Wedges, and floor grenade pickups are never hijacked!
+			bool isOpenableDoor = string.Equals( h, "[E] Open Door", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( h, "[E] Close Door", StringComparison.OrdinalIgnoreCase );
+			bool isLockedDoor = h.StartsWith( "[LOCKED]", StringComparison.OrdinalIgnoreCase )
+				|| h.StartsWith( "[JAMMED]", StringComparison.OrdinalIgnoreCase );
+			bool isLiveNade = string.Equals( h, "[E] Pick up Grenade", StringComparison.OrdinalIgnoreCase )
+				|| h.Contains( "[LIVE]", StringComparison.OrdinalIgnoreCase );
+			<div class="ent-hint-wrap" style="opacity: @CssFloat( _hintAlpha * 0.85f );">
+				@if ( isLiveNade )
+				{
+					<div class="ent-hint-card">
+						<label class="eh-title">Grenade</label>
+						<label class="eh-sub danger">RUN IDIOT!</label>
+					</div>
+				}
+				else if ( isLockedDoor )
+				{
+					bool jammed = h.StartsWith( "[JAMMED]", StringComparison.OrdinalIgnoreCase );
+					<div class="ent-hint-card">
+						<label class="eh-title">@(jammed ? "Door [JAMMED]" : "Door [LOCKED]")</label>
+						<label class="eh-sub danger">Kick [X] or Breach</label>
+					</div>
+				}
+				else if ( isOpenableDoor )
+				{
+					int openPct = (int)MathF.Round( Math.Clamp( 1f - MathF.Abs( ply.LocalEyeAngles.pitch ) / 60f, 0.18f, 1f ) * 100f );
+					<div class="ent-hint-card">
+						<label class="eh-title">Door</label>
+						<label class="eh-sub">E open normally / ALT + E open slower / SHIFT + E open faster</label>
+						@if ( Input.Down( "Walk" ) )
+						{
+							<label class="eh-sub accent">@($"Open door for {openPct}%")</label>
+						}
+					</div>
+				}
+				else if ( h.Contains( '|' ) )
+				{
+					var parts = h.Split( '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries );
+					<div class="ent-hint-card">
+						@if ( parts.Length > 0 )
+						{
+							<label class="eh-title">@parts[0]</label>
+						}
+						@if ( parts.Length > 1 )
+						{
+							<label class="eh-sub">@string.Join( "  ·  ", parts.Skip( 1 ) )</label>
+						}
+					</div>
+				}
+				else
+				{
+					<div class="ent-hint-card">
+						<label class="eh-title">@h</label>
+					</div>
+				}
+			</div>
+		}
+	}
+
+	@* 4a. Medical Item Mode & Capacity HUD (HUD-05: weapon_bandage_sh.lua, weapon_hg_medicine_base.lua) *@
+	@if ( alive && !otrub && !ZPlayer.AnyMenuOpen && (activeDef?.Category == ZWeaponCategory.Medicine || activeDef?.Id is "weapon_matches" or "weapon_traitor_poison_consumable") && activeItem is not null )
+	{
+		<div class="med-hud">
+			@if ( activeDef.Id == "weapon_medkit_sh" )
+			{
+				(string Name, float Val, float Max)[] modes =
+				[
+					("Bandage", activeItem.MedPool, 80f),
+					("Painkillers", activeItem.MedSub1, 1f),
+					("Tranexamic Acid", activeItem.MedSub2, 10f),
+					("Tourniquet", activeItem.MedSub3, 1f),
+					("Decompression Needle", activeItem.MedSub4, 1f)
+				];
+				@for ( int mi = 0; mi < modes.Length; mi++ )
+				{
+					bool isAct = activeItem.MedMode == mi;
+					float pct = Math.Clamp( modes[mi].Val / Math.Max( modes[mi].Max, 0.01f ) * 100f, 0f, 100f );
+					<div class="mh-row @(isAct ? "active" : "")">
+						<label class="mh-lbl">@modes[mi].Name</label>
+						<div class="mh-bar"><div class="mh-fill" style="width: @pct.ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )%;"></div></div>
+					</div>
+				}
+				@if ( ZConVars.ShowHints )
+				{
+					<label class="mh-hint">[LMB] Self · [RMB] Other · [R] Cycle Mode</label>
+				}
+			}
+			else if ( activeDef.Id == "weapon_bloodbag" )
+			{
+				float pct = Math.Clamp( activeItem.MedPool * 100f, 0f, 100f );
+				<div class="mh-row active">
+					<label class="mh-lbl">@($"Blood Bag ({ZMath.BloodTypeName( activeItem.BloodBagType )}) — {(activeItem.MedMode == 0 ? "TRANSFUSE" : "DRAW")}")</label>
+					<div class="mh-bar"><div class="mh-fill blood" style="width: @pct.ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )%;"></div></div>
+				</div>
+				@if ( ZConVars.ShowHints )
+				{
+					<label class="mh-hint">[LMB] Self · [RMB] Other · [R] Switch Give / Draw</label>
+				}
+			}
+			else if ( activeDef.Id == "weapon_matches" )
+			{
+				int matchesLeft = (int)MathF.Round( Math.Clamp( activeItem.MedPool, 0f, 5f ) );
+				float pct = Math.Clamp( activeItem.MedPool / 5f * 100f, 0f, 100f );
+				bool lit = wep?.IsMatchLit == true;
+				<div class="mh-row active">
+					<label class="mh-lbl">@($"Match Box ({matchesLeft} / 5){(lit ? " · LIT" : "")}")</label>
+					<div class="mh-bar"><div class="mh-fill" style="width: @pct.ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )%;"></div></div>
+				</div>
+				@if ( ZConVars.ShowHints )
+				{
+					<label class="mh-hint">@(lit ? "[LMB] Toss lit match · [RMB] Ignite / Extinguish" : "[LMB] Strike match")</label>
+				}
+			}
+			else if ( activeDef.Id == "weapon_traitor_poison_consumable" )
+			{
+				float pct = Math.Clamp( activeItem.MedPool / 5f * 100f, 0f, 100f );
+				int mgLeft = (int)MathF.Round( Math.Max( 0f, activeItem.MedPool ) * 140f );
+				<div class="mh-row active">
+					<label class="mh-lbl">@($"Cyanide Capsule ({mgLeft} mg / 700 mg)")</label>
+					<div class="mh-bar"><div class="mh-fill" style="width: @pct.ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )%;"></div></div>
+				</div>
+				@if ( ZConVars.ShowHints )
+				{
+					<label class="mh-hint">[LMB] Spike dropped food/meds · [RMB] Spike carried food/meds</label>
+				}
+			}
+			else
+			{
+				float pct = Math.Clamp( activeItem.MedPool / MedPoolMax( activeDef.Id ) * 100f, 0f, 100f );
+				<div class="mh-row active">
+					<label class="mh-lbl">@activeDef.Name</label>
+					<div class="mh-bar"><div class="mh-fill" style="width: @pct.ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )%;"></div></div>
+				</div>
+			}
+		</div>
+	}
+
+	@* 4b. Chemist Vertical Chemical Accumulation Bar (HUD-10, #437 #6: shifts left when F4 Traitor Panel is open) *@
+	@if ( alive && !otrub && pd?.Role == ZRole.Traitor && pd.TraitorSubRole == ZTraitorSubRole.Chemist )
+	{
+		float chemAccum = Math.Clamp( 1f - org.ChemistResistance, 0f, 1f );
+		@if ( chemAccum > 0.05f )
+		{
+			<div class="chem-bar @(ZPlayer.TraitorPanelOpen ? "shifted" : "")">
+				<div class="chem-track">
+					<div class="chem-fill" style="height: @((chemAccum * 100f).ToString( "F0", System.Globalization.CultureInfo.InvariantCulture ))%;"></div>
+					<label class="chem-in">TOXIN</label>
+				</div>
+			</div>
+		}
+	}
+
+	@* 4c. F4 Traitor Panel (HUD-10, #432 #10: deterministic ally ordering, #435 #5: scrollable .tp-list) *@
+	@if ( pd is not null && pd.Role == ZRole.Traitor && !otrub )
+	{
+		var allies = _cachedTraitorAllies;
+		bool isAssistant = allies.Count > 1 && allies[0] != pd;
+		int assistantCount = 0;
+		for ( int ai = 0; ai < allies.Count; ai++ )
+		{
+			if ( allies[ai].IsValid() && allies[ai] != pd ) assistantCount++;
+		}
+		var words = (ZPlayer.RoleIntroWords ?? "").Split( [ ' ', ',', '/', '|' ], StringSplitOptions.RemoveEmptyEntries );
+		<div class="traitor-panel @(ZPlayer.TraitorPanelOpen ? "open" : "") @(isAssistant ? "assistant" : "")">
+			<div class="tp-inner">
+				<div class="tp-head">
+					<label class="tp-title">@(isAssistant ? "TRAITOR'S ASSISTANT" : "MAIN TRAITOR")</label>
+					<label class="tp-sub">Press F4 to toggle panel</label>
+				</div>
+				@if ( words.Length > 0 )
+				{
+					<div class="tp-words-box">
+						<label class="tp-k">SECRET CODE WORDS</label>
+						@for ( int wi = 0; wi < Math.Min( 2, words.Length ); wi++ )
+						{
+							<label class="tp-word">@words[wi].ToUpper()</label>
+						}
+					</div>
+				}
+				@if ( !isAssistant )
+				{
+					<div class="tp-sec">
+						<label class="tp-k">@(assistantCount > 0 ? "Your Assistants:" : "No assistants available")</label>
+						@if ( assistantCount > 0 )
+						{
+							<div class="tp-list">
+								@for ( int ai = 0; ai < allies.Count; ai++ )
+								{
+									var al = allies[ai];
+									if ( !al.IsValid() || al == pd ) continue;
+									<div class="tp-row @(al.IsAlive ? "" : "dead")">
+										<label class="tp-name">@($"{al.RpName} ({al.DisplayName}){(al.IsAlive ? "" : " [DEAD]")}")</label>
+									</div>
+								}
+							</div>
+						}
+					</div>
+				}
+				<label class="tp-foot">@($"{pd.TraitorSubRole.ToString().ToUpper()} · /t traitor chat · [M] Shop ({pd.Money} CR)")</label>
+			</div>
+		</div>
+	}
+
+	@* 5. Zero-Clutter Minimal Badges: GOD MODE only + Brief 4s Fake Ragdoll Hint + Held-Only Radio Hint (HUD-01) *@
+	@if ( alive && !otrub && !aiming && !ZPlayer.AnyMenuOpen )
+	{
+		if ( ZGameManager.IsAdminUiAllowed() && org.GodMode )
+		{
+			<div class="status-badges">
+				<label class="badge good">GOD MODE</label>
+			</div>
+		}
+
+		float fakeAge = Time.Now - _fakeEnteredAt;
+		if ( faked && ZConVars.ShowHints && fakeAge >= 0f && fakeAge < 4.5f )
+		{
+			float fOp = fakeAge > 3.5f ? Math.Clamp( 1f - (fakeAge - 3.5f), 0f, 1f ) : 1f;
+			<div class="fake-banner" style="opacity: @CssFloat( fOp );">
+				<label class="fake-title">RAGDOLL</label>
+				<label class="fake-keys">[H] Stand Up · [LMB/RMB] Reach · [Shift/Alt] Grab + [W/S] Pull · [Hold E] Aim/Look · [Ctrl] Kick</label>
+			</div>
+		}
+
+		if ( activeDef?.Id == "weapon_walkie_talkie" && pd is not null )
+		{
+			<div class="radio-pill @(pd.RadioEnabled ? "on" : "")">
+				<label class="rp-freq">@($"{pd.RadioMhz:F1} MHz · {(pd.RadioEnabled ? "ON" : "OFF")}")</label>
+				@if ( ZConVars.ShowHints )
+				{
+					<label class="rp-hint">[N] Toggle · [R] Tune · [V] Talk</label>
+				}
+			</div>
+		}
+	}
+
+	@* 6. Authentic Bottom-Center Borderless TK Forgive Prompt (#437 #7 accurate copy + overlap avoidance) *@
+	@if ( pd is not null && pd.ForgivePromptUntil > Time.Now && !otrub )
+	{
+		<label class="forgive-prompt @(hasBottomModeBar ? "lifted" : "")">Press [F] to forgive teamkill.</label>
+	}
+
+	@* 7. Authentic Borderless Floating Mag-Check Widget (HUD-02, HUD-03, #211 #2, #430 #5/#6, #437 #4) *@
+	@if ( alive && !otrub && activeDef is { IsFirearm: true } && activeItem is not null && _magAlpha > 0.01f )
+	{
+		bool isRev = activeDef.IsRevolver && activeDef.Id != "weapon_osapb";
+		int clipTotal = activeItem.Clip + (activeItem.Chambered ? 1 : 0);
+		int effCap = Math.Max( 1, ZInventory.GetEffectiveClipSize( activeItem, activeDef ) );
+		int maxClip = effCap + (activeDef.OpenBolt ? 0 : 1);
+		int bulletVis = clipTotal <= 0 ? 0 : Math.Clamp( (int)MathF.Ceiling( clipTotal / (float)maxClip * 6f ), 1, 6 );
+		float emptyRatio = clipTotal <= 0 ? 1f : Math.Clamp( ((float)maxClip / clipTotal - 1f) / MathF.Max( maxClip / 5f, 1f ), 0f, 1f );
+		int redGlow = (int)(55f * emptyRatio);
+		float slideEase = 1f - MathF.Pow( 2f, -10f * Math.Clamp( _magAlpha, 0f, 1f ) );
+		float slideOff = (1f - slideEase) * 150f;
+		string bulletIco = ResolveBulletIcon( activeDef );
+		int spare = ZWeaponController.MagCheckSpareMags;
+		string spareLbl = activeDef.ShellReload ? $"+{spare} SHELLS" : $"+{spare}";
+		string phrase = ExactMagPhrase( activeItem, activeDef );
+		bool onSafe = activeItem.FireMode == ZFireMode.Safe;
+
+		@if ( isRev )
+		{
+			int drumLen = Math.Clamp( effCap, 1, 6 );
+			<div class="mag-drum-row" style="opacity: @CssFloat( _magAlpha );">
+				@for ( int di = 0; di < drumLen; di++ )
+				{
+					int st = (activeItem.Drum is not null && di < activeItem.Drum.Length) ? activeItem.Drum[di] : (di < activeItem.Clip ? 1 : 0);
+					string dCls = activeItem.DrumRolled ? "mystery" : st == 1 ? "live" : st == -1 ? "spent" : "empty";
+					<div class="md-slot @dCls">
+						<label>@(activeItem.DrumRolled ? "?" : st == 1 ? "●" : st == -1 ? "○" : "·")</label>
+					</div>
+				}
+			</div>
+		}
+		else
+		{
+			<div class="mag-stack" style="opacity: @CssFloat( _magAlpha );">
+				@for ( int bi = 0; bi < bulletVis; bi++ )
+				{
+					float bAlpha = Math.Clamp( (210f - 20f * bi) / 255f, 0.25f, 0.9f );
+					float xOff = slideOff + bi * 12f * (1f - slideEase);
+					float yOff = bi * 24f;
+					@if ( !string.IsNullOrEmpty( bulletIco ) )
+					{
+						<div class="mag-bullet-img" style="background-image: url('@bulletIco'); opacity: @CssFloat( bAlpha ); top: @(CssFloat( yOff ))px; right: @(CssFloat( -xOff ))px;"></div>
+					}
+					else
+					{
+						<div class="mag-bullet-fallback" style="opacity: @CssFloat( bAlpha ); top: @(CssFloat( yOff ))px; right: @(CssFloat( -xOff ))px; box-shadow: 2px 2px 0 rgb(@redGlow, 0, 0);"></div>
+					}
+				}
+			</div>
+		}
+
+		<div class="mag-readout" style="opacity: @CssFloat( _magAlpha * 0.88f );">
+			@if ( spare > 0 || clipTotal <= 0 )
+			{
+				<label class="mr-spare @(spare <= 0 ? "empty" : "")">@spareLbl</label>
+			}
+			@if ( !string.IsNullOrEmpty( phrase ) )
+			{
+				<label class="mr-phrase">@phrase</label>
+			}
+			@if ( onSafe )
+			{
+				<label class="mr-safe">SAFE</label>
+			}
+		</div>
+	}
+
+	@* 8. Clean 2-Line Spectator HUD (#441: accurate canRespawn gate; #435 #6: docked bottom: 18px) *@
+	@if ( !alive && spec is not null && gm?.State != ZRoundState.RoundEnd )
+	{
+		bool canRespawn = (ZGameManager.IsAdminUiAllowed() && gm?.ModeId == ZGameModeId.Sandbox) || gm?.State == ZRoundState.Waiting;
+		string extraKey = gm?.ModeId == ZGameModeId.Coop ? " · [E] Possess Ally" : (canRespawn ? " · [Space] Respawn" : "");
+		string chaseHint = spec.Mode == ZSpectatorMode.Chase ? " · [Scroll] Zoom" : "";
+		string dispName = !string.IsNullOrEmpty( spec.TargetDisplayName ) ? spec.TargetDisplayName : spec.TargetName;
+		string rpName = spec.TargetRpName ?? "";
+		@if ( spec.Mode != ZSpectatorMode.FreeCam && !string.IsNullOrEmpty( dispName ) )
+		{
+			<div class="spec-bar">
+				<label class="spec-line">@($"Spectating player: {dispName}")</label>
+				@if ( !string.IsNullOrEmpty( rpName ) && !string.Equals( rpName, dispName, StringComparison.OrdinalIgnoreCase ) )
+				{
+					<label class="spec-line dim">@($"In-game name: {rpName}")</label>
+				}
+				@if ( ZConVars.ShowHints )
+				{
+					<label class="spec-keys">@($"[LMB/RMB] Cycle · [R/X] {spec.Mode}{chaseHint}{extraKey} · [M] Menu")</label>
+				}
+			</div>
+		}
+		else if ( ZConVars.ShowHints )
+		{
+			<div class="spec-bar">
+				<label class="spec-keys">@($"FREE CAM · [LMB/RMB] Follow Player · [R/X] Mode{extraKey} · [M] Menu")</label>
+			</div>
+		}
+	}
+
+	@* 9. Homicide: Fear Stalker Blackout (HUD-07: FIXED inverted alpha!) *@
+	@if ( ZPlayer.FearBlackoutUntil > Time.Now )
+	{
+		float bOp = Math.Clamp( (ZPlayer.FearBlackoutUntil - Time.Now) / 1.25f, 0f, 1f );
+		<div class="overlay-otrub" style="opacity: @CssFloat( bOp );"></div>
+	}
+
+	@* 10. Pure Blackout on Unconsciousness (Otrub) + Smooth 2.0s Wake-Up Fade + Give-Up / Kill Prompt *@
+	@if ( otrub )
+	{
+		float killPct = Math.Clamp( ZPlayer.OtrubKillHoldProgress, 0f, 1f ) * 100f;
+		<div class="overlay-otrub">
+			<div class="otrub-kill-hint">
+				<label class="okh-title">UNCONSCIOUS</label>
+				<label class="okh-sub">@($"Hold [{ZKeybinds.GetKeyLabel( "GiveUp" )}] to give up · or type kill in console / /kill in chat")</label>
+				@if ( killPct > 0.5f )
+				{
+					<div class="okh-bar">
+						<div class="okh-fill" style="width: @(CssFloat( killPct ))%;"></div>
+					</div>
+				}
+			</div>
+		</div>
+	}
+	else if ( otrubWakeOp > 0.01f )
+	{
+		<div class="overlay-otrub" style="opacity: @CssFloat( otrubWakeOp );"></div>
+	}
+
+	@* 11. Inner-Monologue Native FIFO Typewriter Notification (HUD-06: ZNotify.Current, bottom 16.67%, ABOVE overlay-otrub when Frozen) *@
+	@{
+		var curNotify = ZNotify.Current;
+		bool showFrozen = curNotify is { Frozen: true } && !string.IsNullOrEmpty( curNotify.FrozenText );
+		bool showActive = !otrub && curNotify is { Frozen: false } && Time.Now >= ZPlayer.RoleIntroUntil;
+	}
+	@if ( showFrozen )
+	{
+		float startedAt = curNotify.StartedAt > 0f ? curNotify.StartedAt : curNotify.CreatedAt;
+		float rem = Math.Max( 0f, curNotify.Duration - (Time.Now - startedAt) );
+		float cOp = Math.Clamp( rem / 1.5f, 0f, 1f );
+		<div class="notify-stack above-otrub">
+			<label class="notify-line @ToneClass( curNotify.Tone )" style="opacity: @CssFloat( cOp );">@curNotify.FrozenText</label>
+		</div>
+	}
+	else if ( showActive )
+	{
+		float pain = org?.AvgPain ?? 0f;
+		bool berserk = org?.BerserkActive ?? false;
+		float startedAt = curNotify.StartedAt > 0f ? curNotify.StartedAt : curNotify.CreatedAt;
+		float age = Time.Now - startedAt;
+		float rem = curNotify.Duration - age;
+		float op = age < 0.15f ? Math.Clamp( age / 0.15f, 0f, 1f ) : rem < 0.8f ? Math.Clamp( rem / 0.8f, 0f, 1f ) : 1f;
+		string fullTxt = curNotify.Text ?? "";
+		int chars = Math.Clamp( _lastRevealedChars, 1, Math.Max( 1, fullTxt.Length ) );
+		string shown = string.IsNullOrEmpty( fullTxt ) ? "" : fullTxt[..Math.Min( chars, fullTxt.Length )];
+		float gbScale = Math.Clamp( (90f - pain) / 90f, 0.18f, 1f );
+		var baseCol = ToneToColor( curNotify.Tone );
+		var finalCol = berserk ? new Color( 1f, 0.125f, 0.125f ) : new Color( baseCol.r, baseCol.g * gbScale, baseCol.b * gbScale );
+		float tremor = pain > 10f ? Math.Clamp( (pain - 10f) / 70f * 2.5f, 0f, 3.5f ) : 0f;
+		float jx = tremor > 0.05f ? MathF.Sin( Time.Now * 57f ) * tremor : 0f;
+		float jy = tremor > 0.05f ? MathF.Cos( Time.Now * 49f ) * tremor : 0f;
+		<div class="notify-stack @(showMedHud ? "med-shift" : "")">
+			<label class="notify-line @(berserk ? "berserk" : "")"
+				   style="opacity: @CssFloat( op ); color: @finalCol.Hex; left: @(CssFloat( jx ))px; top: @(CssFloat( jy ))px;">@shown</label>
+		</div>
+	}
+
+	@* 12. Authentic Full-Screen Z-City Role Intro (HUD-08: split pure-black fade vs text fade, authoritative RPC mode/submode titles, y=10%/50%/90%) *@
+	@if ( Time.Now < ZPlayer.RoleIntroUntil && !_introSuppressedByRoundEnd )
+	{
+		float elapsed = MathF.Max( 0f, Time.Now - _introStartAt );
+		float rem = ZPlayer.RoleIntroUntil - Time.Now;
+		float blackOp = Math.Clamp( 1f - elapsed / 5.5f, 0f, 1f );
+		float txtOp = elapsed < 0.8f ? Math.Clamp( elapsed / 0.8f, 0f, 1f ) : rem < 1.5f ? Math.Clamp( rem / 1.5f, 0f, 1f ) : 1f;
+		var (roleLabel, roleCol, objCol) = AuthenticIntroRole( ZPlayer.RoleIntroMode, ZPlayer.RoleIntroHomicideSub, ZPlayer.RoleIntroRole );
+		string modeHdr = !string.IsNullOrEmpty( ZPlayer.RoleIntroModeTitle )
+			? ZPlayer.RoleIntroModeTitle
+			: ZMath.GameModeIntroTitle( ZPlayer.RoleIntroMode, ZPlayer.RoleIntroHomicideSub, ZPlayer.RoleIntroDefenseSub, ZPlayer.RoleIntroCStrikeRound );
+		<div class="role-intro">
+			@if ( blackOp > 0.01f )
+			{
+				<div class="ri-black" style="opacity: @CssFloat( blackOp );"></div>
+			}
+			<div class="ri-content" style="opacity: @CssFloat( txtOp );">
+				<label class="ri-mode">@modeHdr</label>
+				<div class="ri-center">
+					<label class="ri-you" style="color: @ColorCss( roleCol );">@($"You are {roleLabel}")</label>
+					@if ( ZPlayer.RoleIntroRole == ZRole.Innocent && ZPlayer.RoleIntroProf != ZProfession.Civilian )
+					{
+						<label class="ri-sub occ">@($"Occupation: {ZPlayer.RoleIntroProf}")</label>
+					}
+					else if ( ZPlayer.RoleIntroRole == ZRole.Traitor )
+					{
+						<label class="ri-sub traitor">@($"Specialty: {ZPlayer.RoleIntroSub}")</label>
+					}
+					else if ( ZPlayer.RoleIntroRole == ZRole.Slugcat && pd is not null )
+					{
+						<label class="ri-sub">@($"Variant: {ZGModCatalog.SlugcatNames[Math.Clamp( pd.SlugcatVariant, 0, ZGModCatalog.SlugcatNames.Length - 1 )]}")</label>
+					}
+					@if ( ZPlayer.RoleIntroRole == ZRole.Traitor && !string.IsNullOrEmpty( ZPlayer.RoleIntroWords ) )
+					{
+						<label class="ri-words">@($"Code words: {ZPlayer.RoleIntroWords}")</label>
+					}
+				</div>
+				<label class="ri-desc" style="color: @ColorCss( objCol );">@ZMath.RoleDescription( ZPlayer.RoleIntroRole, ZPlayer.RoleIntroSub, ZPlayer.RoleIntroProf )</label>
+			</div>
+		</div>
+	}
+
+	@* 13. Right-Aligned Authentic ZFrame Round-End Scoreboard (HUD-09: hard 50/50 split rows, 3-col RpName | Nick | Kills) *@
+	@if ( gm is not null && gm.State == ZRoundState.RoundEnd && !_roundEndDismissed )
+	{
+		SyncSummary( gm.RoundSummaryJson );
+		bool isScug = gm.ModeId == ZGameModeId.ScugArena;
+		var mainTraitorRow = gm.ModeId == ZGameModeId.Homicide
+			? _summaryRows.FirstOrDefault( r => r is not null && (ZRole)r.RoleId == ZRole.Traitor )
+			: null;
+		string subHeader = mainTraitorRow is not null
+			? $"{mainTraitorRow.RpName} was a traitor ({mainTraitorRow.DisplayName})"
+			: (gm.WinnerSubtitle ?? "");
+		<div class="round-end">
+			<div class="re-frame">
+				<div class="re-top">
+					<label class="re-close" onclick=@(() => { _roundEndDismissed = true; PlayUiSnd( "mount://gmod/sound/shitty/tap_release.wav.vsnd", ZSounds.UiPress, 0.4f, 0.88f ); })>Close</label>
+					<div class="re-hdr-txt">
+						<label class="re-winner">@(gm.WinnerTitle ?? "")</label>
+						@if ( !string.IsNullOrEmpty( subHeader ) )
+						{
+							<label class="re-sub">@subHeader</label>
+						}
+					</div>
+				</div>
+				<div class="re-col-hdr">
+					<label class="re-col-rp">RP NAME</label>
+					<label class="re-col-nick">PLAYER</label>
+					<label class="re-col-kills">KILLS</label>
+				</div>
+				<div class="re-rows">
+					@foreach ( var r in _summaryRows )
+					{
+						if ( r is null ) continue;
+						var role = (ZRole)r.RoleId;
+						bool isBad = role is ZRole.Traitor or ZRole.Stalker or ZRole.Terrorist;
+						bool aliveRow = r.IsAlive && !r.IsIncapacitated;
+						string rowCls = isScug && r.IsWinner ? "row-gold"
+							: isBad ? (aliveRow ? "row-red" : "row-red-dead")
+							: aliveRow ? "row-blue"
+							: r.IsAlive && r.IsIncapacitated ? "row-blue-incap"
+							: "row-gray";
+						string rpSuffix = !r.IsAlive ? " - died" : r.IsIncapacitated ? " - incapacitated" : "";
+						string nickCol = !string.IsNullOrEmpty( r.ColorHex ) && !(isScug && r.IsWinner) ? $"color: {r.ColorHex};" : "";
+						<div class="re-row @rowCls">
+							<label class="re-col-rp">@($"{r.RpName ?? ""}{rpSuffix}")</label>
+							<label class="re-col-nick" style="@nickCol">@(r.DisplayName ?? "")</label>
+							<label class="re-col-kills">@r.Kills</label>
+						</div>
+					}
+				</div>
+				<label class="re-next">@($"NEXT ROUND ({ZMath.GameModeTitle( gm.NextModeId )}) IN {(int)MathF.Ceiling( gm.TimeRemaining )}s")</label>
+			</div>
+		</div>
+	}
+
+	@* 14. RTV Map Vote Overlay (HUD-12, #124 #4, #103 #8) *@
+	@if ( gm is not null && gm.RtvActive && !_rtvDismissed && ZPlayer.RtvMenuOpen )
+	{
+		SyncRtv( gm );
+		int totalVotes = _rtvVotes.Values.Sum();
+		int barDenom = Math.Max( 1, Math.Max( gm.RtvRequiredCount, totalVotes ) );
+		float rem = Math.Max( 0f, gm.RtvEndTime - Time.Now );
+		bool winnerPulseOn = !string.IsNullOrEmpty( gm.RtvWinner ) && ((int)(Time.Now * 2f) % 2 == 0);
+		<div class="rtv-overlay">
+			<div class="rtv-frame">
+				<div class="rtv-head">
+					<label class="rtv-title">Time to Rock The Vote</label>
+					<label class="rtv-timer">@(string.IsNullOrEmpty( gm.RtvWinner ) ? $"{(int)MathF.Ceiling( rem )}s · {gm.RtvVotersCount} vote(s)" : $"WINNER: {FormatRtvMapName( gm.RtvWinner )}")</label>
+					<label class="rtv-exit" onclick=@DismissRtv>Exit</label>
+				</div>
+				<div class="rtv-list">
+					@foreach ( var m in _rtvOptions )
+					{
+						if ( string.IsNullOrEmpty( m ) ) continue;
+						var mapName = m;
+						int v = _rtvVotes.GetValueOrDefault( mapName, 0 );
+						float pct = Math.Clamp( (float)v / barDenom * 100f, 0f, 100f );
+						bool isMine = string.Equals( _myRtvVote, mapName, StringComparison.OrdinalIgnoreCase );
+						bool isWin = string.Equals( gm.RtvWinner, mapName, StringComparison.OrdinalIgnoreCase );
+						string thumb = ZMapLoader.ResolveWorkshopThumb( mapName );
+						string label = FormatRtvMapName( mapName );
+						string badge = RtvMapBadge( mapName );
+						<div class="rtv-btn @(isMine ? "mine" : "") @(isWin ? (winnerPulseOn ? "winner pulse" : "winner") : "")"
+							 onmouseover=@HoverRtv
+							 onclick=@(() => VoteMap( gm, mapName ))>
+							@if ( !string.IsNullOrEmpty( thumb ) )
+							{
+								<div class="rtv-bg" style="background-image: url('@thumb');"></div>
+							}
+							<div class="rtv-bar" style="width: @pct.ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )%;"></div>
+							<div class="rtv-thumb @(string.IsNullOrEmpty( thumb ) ? "fallback" : "")"
+								 style="@(string.IsNullOrEmpty( thumb ) ? "background-image: none;" : $"background-image: url('{thumb}');")">
+								@if ( string.IsNullOrEmpty( thumb ) )
+								{
+									<label class="rtv-badge">@badge</label>
+								}
+							</div>
+							<label class="rtv-name">@label</label>
+							<label class="rtv-cnt">@(v > 0 ? $"{v}" : "")</label>
+						</div>
+					}
+				</div>
+			</div>
+		</div>
+	}
+	@* 15. Lightweight Map Transition Pre-Flight Banner (s&box native loading screen handles Workshop download & scene load) *@
+	@if ( ZMapLoader.IsLoadingMap )
+	{
+		string targetId = !string.IsNullOrEmpty( ZMapLoader.LoadingMapTarget )
+			? ZMapLoader.LoadingMapTarget
+			: (gm?.CurrentMapName ?? ZMapLoader.CurrentMapName);
+		string mapLbl = ZMapLoader.ResolveWorkshopTitle( targetId );
+		string statusTxt = !string.IsNullOrWhiteSpace( ZMapLoader.LoadingStatusText )
+			? ZMapLoader.LoadingStatusText
+			: "Подготовка перехода на карту Steam Workshop...";
+		<div style="position: absolute; left: 50%; top: 14%; transform: translateX(-50%); z-index: 600; pointer-events: none;">
+			<div style="padding: 16px 28px; background-color: rgba(11, 12, 16, 0.94); border: 2px solid rgba(215, 45, 45, 0.88); border-radius: 4px; flex-direction: column; align-items: center; gap: 6px; min-width: 380px;">
+				<label style="font-family: Bahnschrift; font-size: 18px; font-weight: 700; color: rgba(248, 248, 250, 0.98); letter-spacing: 1.5px;">@($"ЗАГРУЗКА КАРТЫ: {mapLbl}")</label>
+				<label style="font-family: Bahnschrift; font-size: 13px; color: rgba(200, 206, 220, 0.90);">@statusTxt</label>
+				@if ( !string.IsNullOrWhiteSpace( ZMapLoader.LastMapLoadError ) )
+				{
+					<label style="font-family: Bahnschrift; font-size: 12px; color: rgba(255, 115, 115, 0.95);">@($"Ошибка: {ZMapLoader.LastMapLoadError}")</label>
+				}
+			</div>
+		</div>
+	}
+	@* 15b. Admin-only Noclip & Per-Mode Manual Spawn Point Editor HUD Strip *@
+	@if ( ZGameManager.IsAdminUiAllowed() && ((ply?.IsNoclip ?? false) || ZConVars.SpawnEditorEnabled) )
+	{
+		var edMeta = ZCustomSpawnStore.GetMeta( ZConVars.SpawnEditorKind );
+		var syncedSpawns = ZCustomSpawnStore.GetSyncedClientSpawns();
+		int kindCnt = syncedSpawns.Count( r => ZCustomSpawnStore.NormalizeToSimpleKind( r.SpawnKind ) == ZConVars.SpawnEditorKind );
+		<div style="position: absolute; right: 20px; top: 20px; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; z-index: 310;">
+			@if ( ply?.IsNoclip == true )
+			{
+				<div style="padding: 5px 12px; background-color: rgba(12, 22, 34, 0.86); border: 1px solid rgba(72, 195, 255, 0.85); border-radius: 3px;">
+					<label style="font-family: Bahnschrift; font-size: 13px; font-weight: 700; color: #8ee0ff; letter-spacing: 1px;">NOCLIP ACTIVE · [P / F2] OFF · [SHIFT] FAST · [ALT] SLOW · [SPACE/CTRL] UP/DOWN</label>
+				</div>
+			}
+			@if ( ZConVars.SpawnEditorEnabled )
+			{
+				<div style="padding: 8px 14px; background-color: rgba(10, 11, 15, 0.88); border: 1px solid @edMeta.Color.Hex; border-radius: 3px; flex-direction: column; align-items: flex-end; gap: 3px;">
+					<label style="font-family: Bahnschrift; font-size: 14px; font-weight: 700; color: @edMeta.Color.Hex; letter-spacing: 1px;">@($"SPAWN EDITOR · {edMeta.ShortLabel} ({kindCnt} / total {syncedSpawns.Count})")</label>
+					<label style="font-family: Bahnschrift; font-size: 11px; color: rgba(220, 224, 234, 0.92);">[F6] Place at Aim · [F7] Place at Feet · [F8] Delete Nearest · [F9] Homicide / Team 1 / Team 2 · [F10] Undo</label>
+				</div>
+			}
+		</div>
+	}
+	@* 16. Local Proximity / Radio / Dead Voice Transmit Indicator *@
+	@if ( ZPlayerVoice.LocalVoiceMode != ZLocalVoiceMode.None )
+	{
+		string vText = ZPlayerVoice.LocalVoiceMode switch
+		{
+			ZLocalVoiceMode.Whisper => "MIC · WHISPER",
+			ZLocalVoiceMode.Radio => $"RADIO · {ZPlayerVoice.LocalVoiceRadioMhz:F1} MHz",
+			ZLocalVoiceMode.Combine => "COMBINE RADIO",
+			ZLocalVoiceMode.Dead => "DEAD CHAT",
+			_ => "MIC · PROXIMITY"
+		};
+		string vBorder = ZPlayerVoice.LocalVoiceMode switch
+		{
+			ZLocalVoiceMode.Whisper => "rgba(180, 210, 255, 0.72)",
+			ZLocalVoiceMode.Radio => "rgba(110, 235, 130, 0.80)",
+			ZLocalVoiceMode.Combine => "rgba(95, 195, 255, 0.85)",
+			ZLocalVoiceMode.Dead => "rgba(185, 185, 195, 0.70)",
+			_ => "rgba(215, 45, 45, 0.85)"
+		};
+		<div style="position: absolute; right: 26px; bottom: 26px; padding: 6px 12px; background-color: rgba(10, 10, 14, 0.78); border: 1px solid @vBorder; border-radius: 3px; flex-direction: row; align-items: center; gap: 8px; pointer-events: none;">
+			<div style="width: 8px; height: 8px; border-radius: 50%; background-color: @vBorder;"></div>
+			<label style="font-family: Bahnschrift; font-size: 13px; font-weight: 700; color: rgba(242, 242, 246, 0.95); letter-spacing: 1px;">@vText</label>
+		</div>
+	}
+	@* 16b. Admin-Only Live Health Debug Overlay ([M] -> SERVER -> HEALTH DEBUG or zcity_debug_health) *@
+	@if ( ZConVars.DebugHealth && ZGameManager.IsAdminUiAllowed() && ply is not null && org is not null )
+	{
+		float headDmg = Math.Max( org.Skull, Math.Max( org.BrainNorm * 1.4f, org.Jaw ) );
+		float neckDmg = Math.Max( org.Trachea, Math.Max( org.Spine3, org.NeckBroken ? 1.5f : (org.VomitInThroat ? 0.6f : 0f) ) );
+		float torsoDmg = Math.Max( Math.Max( org.Chest, org.Spine2 ), Math.Max( org.HeartStop ? 1.5f : org.Heart, Math.Max( Math.Max( org.LungLDamage, org.LungRDamage ), Math.Max( org.LungLPuncture, org.LungRPuncture ) ) ) );
+		float abdDmg = Math.Max( org.Stomach, Math.Max( org.Liver, org.Intestines ) );
+		float pelvDmg = Math.Max( org.Pelvis, org.Spine1 );
+		int bMask = ply.BandagedMask;
+		int tMask = ply.TourniquetMask;
+		bool bTorso = (bMask & (1 << 0)) != 0;
+		bool bPelvis = (bMask & (1 << 1)) != 0;
+		bool bLArm = (bMask & ((1 << 3) | (1 << 4) | (1 << 5))) != 0;
+		bool bRArm = (bMask & ((1 << 6) | (1 << 7) | (1 << 8))) != 0;
+		bool bLLeg = (bMask & ((1 << 9) | (1 << 10))) != 0;
+		bool bRLeg = (bMask & ((1 << 11) | (1 << 12))) != 0;
+		bool tNeck = (tMask & (1 << 0)) != 0;
+		bool tLArm = (tMask & (1 << 1)) != 0;
+		bool tRArm = (tMask & (1 << 2)) != 0;
+		bool tLLeg = (tMask & (1 << 3)) != 0;
+		bool tRLeg = (tMask & (1 << 4)) != 0;
+		string headTag = org.BrainNorm >= 0.25f ? "BRN" : org.Skull >= 0.6f ? "SKL" : org.JawDislocation ? "JAW" : org.BandagedSkull ? "BND" : "";
+		string torsoTag = org.HeartStop ? "CPR!" : org.Pneumothorax > 0.05f ? "PTX" : org.BrokenRibs > 0 ? $"R:{org.BrokenRibs}" : org.Spine2 >= 0.5f ? "SPN" : bTorso ? "BND" : "";
+		string lArmTag = org.LArmAmputated ? "AMP" : tLArm ? "TQ" : org.LArm >= 1f ? "FX" : org.LArmDislocation ? "DIS" : bLArm ? "B" : "";
+		string rArmTag = org.RArmAmputated ? "AMP" : tRArm ? "TQ" : org.RArm >= 1f ? "FX" : org.RArmDislocation ? "DIS" : bRArm ? "B" : "";
+		string lLegTag = org.LLegAmputated ? "AMP" : tLLeg ? "TQ" : org.LLeg >= 1f ? "FX" : org.LLegDislocation ? "DIS" : bLLeg ? "B" : "";
+		string rLegTag = org.RLegAmputated ? "AMP" : tRLeg ? "TQ" : org.RLeg >= 1f ? "FX" : org.RLegDislocation ? "DIS" : bRLeg ? "B" : "";
+		float dispPain = MathF.Max( org.Pain, org.AvgPain );
+		<div class="health-debug-panel">
+			<label class="hd-title">@($"HEALTH DEBUG · {(org.Alive ? (org.Otrub ? "UNCONSCIOUS" : "ALIVE") : "DEAD")}")</label>
+			<div class="hd-silhouette">
+				<div class="bp-head @HealthDebugPartClass( headDmg, org.JawDislocation, org.HeadAmputated, false ) @(org.BandagedSkull ? "bnd-wrap" : "")">
+					@if ( !string.IsNullOrEmpty( headTag ) ) { <label class="bp-tag">@headTag</label> }
+				</div>
+				<div class="bp-neck @HealthDebugPartClass( neckDmg, false, false, org.ArteriaNeck || org.NeckBroken ) @(tNeck ? "tq-wrap" : "")"></div>
+				<div class="bp-torso @HealthDebugPartClass( torsoDmg ) @(bTorso ? "bnd-wrap" : "")">
+					<label class="bp-tag">@torsoTag</label>
+				</div>
+				<div class="bp-abd @HealthDebugPartClass( abdDmg )">
+					<label class="bp-tag">@(org.InternalBleed > 0.5f ? "IB" : "")</label>
+				</div>
+				<div class="bp-pelvis @HealthDebugPartClass( pelvDmg ) @(bPelvis ? "bnd-wrap" : "")">
+					@if ( org.Spine1 >= 0.5f ) { <label class="bp-tag">SPN</label> }
+					else if ( bPelvis ) { <label class="bp-tag">BND</label> }
+				</div>
+				<div class="bp-arm-l @HealthDebugPartClass( org.LArm, org.LArmDislocation, org.LArmAmputated, org.LArmArtery ) @(tLArm ? "tq-wrap" : bLArm ? "bnd-wrap" : "")">
+					@if ( !string.IsNullOrEmpty( lArmTag ) ) { <label class="bp-tag">@lArmTag</label> }
+				</div>
+				<div class="bp-arm-r @HealthDebugPartClass( org.RArm, org.RArmDislocation, org.RArmAmputated, org.RArmArtery ) @(tRArm ? "tq-wrap" : bRArm ? "bnd-wrap" : "")">
+					@if ( !string.IsNullOrEmpty( rArmTag ) ) { <label class="bp-tag">@rArmTag</label> }
+				</div>
+				<div class="bp-leg-l @HealthDebugPartClass( org.LLeg, org.LLegDislocation, org.LLegAmputated, org.LLegArtery ) @(tLLeg ? "tq-wrap" : bLLeg ? "bnd-wrap" : "")">
+					@if ( !string.IsNullOrEmpty( lLegTag ) ) { <label class="bp-tag">@lLegTag</label> }
+				</div>
+				<div class="bp-leg-r @HealthDebugPartClass( org.RLeg, org.RLegDislocation, org.RLegAmputated, org.RLegArtery ) @(tRLeg ? "tq-wrap" : bRLeg ? "bnd-wrap" : "")">
+					@if ( !string.IsNullOrEmpty( rLegTag ) ) { <label class="bp-tag">@rLegTag</label> }
+				</div>
+				@if ( org.ArteriaNeck ) { <label class="art-flag f-neck">NECK ART!</label> }
+				@if ( org.LArmArtery ) { <label class="art-flag f-la">L-ARM</label> }
+				@if ( org.RArmArtery ) { <label class="art-flag f-ra">R-ARM</label> }
+				@if ( org.LLegArtery ) { <label class="art-flag f-ll">L-LEG</label> }
+				@if ( org.RLegArtery ) { <label class="art-flag f-rl">R-LEG</label> }
+				@if ( bMask != 0 || tMask != 0 || org.BleedRate > 0.05f || org.HeartStop || org.Handcuffed || org.IsOnFire || org.Analgesia > 1.5f )
+				{
+					<div class="med-dressings">
+						@if ( org.HeartStop ) { <label class="md-pill crit">HEART ARREST</label> }
+						@if ( org.BleedRate > 0.05f ) { <label class="md-pill crit">@($"BLEED -{org.BleedRate:F1}/s")</label> }
+						@if ( org.IsOnFire ) { <label class="md-pill crit">BURNING</label> }
+						@if ( org.Analgesia > 1.5f ) { <label class="md-pill tq">OPIOID OD!</label> }
+						@if ( org.Handcuffed ) { <label class="md-pill tq">CUFFED</label> }
+						@if ( bMask != 0 ) { <label class="md-pill bnd">BANDAGED</label> }
+						@if ( tMask != 0 ) { <label class="md-pill tq">@(tNeck ? "TQ: NECK!" : "TOURNIQUET")</label> }
+					</div>
+				}
+			</div>
+
+			<div class="hd-vitals">
+				<div class="v-row">
+					<label class="vl">@($"BLOOD ({ZMath.BloodTypeName( org.BloodType )})")</label>
+					<label class="vv">@($"{(int)org.Blood} / 5000 ml")</label>
+				</div>
+				<div class="v-bar"><div class="v-fill red" style="width: @HealthDebugBarPct( org.Blood, 5000f );"></div></div>
+
+				<div class="v-row">
+					<label class="vl">OXYGEN (SpO2)</label>
+					<label class="vv">@($"{(int)(org.O2 / Math.Max( org.O2Range, 1f ) * 100f)}%")</label>
+				</div>
+				<div class="v-bar"><div class="v-fill blue" style="width: @HealthDebugBarPct( org.O2, org.O2Range );"></div></div>
+
+				<div class="v-row">
+					<label class="vl">CONSCIOUSNESS</label>
+					<label class="vv">@($"{(int)(org.Consciousness * 100f)}%")</label>
+				</div>
+				<div class="v-bar"><div class="v-fill green" style="width: @HealthDebugBarPct( org.Consciousness, 1f );"></div></div>
+
+				<div class="v-row">
+					<label class="vl">STAMINA</label>
+					<label class="vv">@($"{(int)org.Stamina} / {(int)org.StaminaMax}")</label>
+				</div>
+				<div class="v-bar"><div class="v-fill amber" style="width: @HealthDebugBarPct( org.Stamina, MathF.Max( org.StaminaMax, 1f ) );"></div></div>
+
+				<div class="v-grid">
+					<div class="vg"><label class="k">PULSE</label><label class="v @(org.HeartStop ? "danger" : "")">@(org.HeartStop ? "ARREST" : $"{(int)org.Heartbeat} BPM")</label></div>
+					<div class="vg"><label class="k">PAIN / SHK</label><label class="v @(dispPain > 35f || org.Shock > 20f ? "danger" : "")">@($"{(int)dispPain} / {(int)org.Shock}")</label></div>
+					<div class="vg"><label class="k">TEMP</label><label class="v @(org.Temperature < 34.5f || org.Temperature > 38.5f ? "warn" : "")">@($"{org.Temperature:F1}°C")</label></div>
+					<div class="vg"><label class="k">WOUNDS</label><label class="v @(org.WoundCount > 0 || org.ArterialCount > 0 ? "warn" : "")">@($"{org.WoundCount} (A:{org.ArterialCount})")</label></div>
+					<div class="vg"><label class="k">INT. BLEED</label><label class="v @(org.InternalBleed > 0.5f ? "danger" : "")">@($"{org.InternalBleed:F1}")</label></div>
+					<div class="vg"><label class="k">PNEUMO</label><label class="v @(org.Pneumothorax > 0.05f ? "danger" : "")">@($"{(int)(org.Pneumothorax * 100f)}%")</label></div>
+					<div class="vg"><label class="k">ANALGESIA</label><label class="v @(org.Analgesia > 1.5f ? "danger" : "")">@org.Analgesia.ToString( "F2" )</label></div>
+					<div class="vg"><label class="k">ADRENALINE</label><label class="v">@org.Adrenaline.ToString( "F2" )</label></div>
+				</div>
+			</div>
+		</div>
+	}
+</root>

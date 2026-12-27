@@ -1,0 +1,908 @@
+@import "ZTheme.scss";
+
+ZHud {
+	position: absolute;
+	top: 0; left: 0; right: 0; bottom: 0;
+	pointer-events: none;
+	font-family: $font-main;
+	color: $text-main;
+	z-index: 100;
+	&.blackout-front { z-index: 480; }
+
+	.overlay-tex {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		background-size: 100% 100%;
+		background-position: center;
+		background-repeat: no-repeat;
+		&.sway {
+			width: 106%; height: 106%;
+			margin-left: -3%; margin-top: -3%;
+		}
+	}
+
+	/* HUD-07 & #225: Cyan-white phosphor GPNVG-18 edge vignette (no CoD bright green) */
+	.overlay-nvg {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		background: radial-gradient(circle, rgba(185, 235, 255, 0.03) 0%, rgba(120, 195, 225, 0.07) 64%, rgba(0, 4, 8, 0.84) 100%);
+	}
+
+	/* HUD-07: Black creeping consciousness tunnel (cl_screeneffects.lua:355-374) */
+	.overlay-tunnel {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		background: radial-gradient(circle, rgba(0, 0, 0, 0) 28%, rgba(0, 0, 0, 0.88) 78%, rgba(0, 0, 0, 0.99) 100%);
+	}
+	.overlay-tunnel-tex {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		background-size: 100% 100%;
+		background-position: center;
+		background-repeat: no-repeat;
+		background-tint: #000000;
+	}
+	.overlay-burn {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		background: radial-gradient(circle, rgba(255, 120, 20, 0) 56%, rgba(210, 62, 10, 0.42) 86%, rgba(165, 28, 4, 0.72) 100%);
+	}
+
+	.overlay-gasmask {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		background: radial-gradient(circle, rgba(0,0,0,0) 44%, rgba(6, 7, 9, 0.92) 76%, rgba(0,0,0,0.99) 100%);
+		border: 42px solid rgba(5, 6, 8, 0.96);
+	}
+
+	.overlay-vomit {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		background-color: rgba(100, 0, 0, 0.72);
+	}
+
+	.overlay-visor {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		border-top: 28px solid rgba(8, 10, 12, 0.78);
+		border-bottom: 22px solid rgba(8, 10, 12, 0.65);
+		border-left: 18px solid rgba(8, 10, 12, 0.55);
+		border-right: 18px solid rgba(8, 10, 12, 0.55);
+	}
+
+	.overlay-scope {
+		position: absolute;
+		top: 0; left: 0; right: 0; bottom: 0;
+		justify-content: center;
+		align-items: center;
+		overflow: hidden;
+
+		.scope-ring {
+			width: 580px;
+			height: 580px;
+			border-radius: 50%;
+			border: 4px solid #000000;
+			box-shadow: 0 0 0 2200px #000000;
+			background: radial-gradient(circle, rgba(0, 0, 0, 0) 68%, rgba(0, 0, 0, 0.72) 100%);
+			position: relative;
+			justify-content: center;
+			align-items: center;
+		}
+		.scope-h { position: absolute; width: 100%; height: 1px; background-color: rgba(0, 0, 0, 0.92); }
+		.scope-v { position: absolute; height: 100%; width: 1px; background-color: rgba(0, 0, 0, 0.92); }
+		.scope-dot { width: 4px; height: 4px; border-radius: 50%; background-color: $crimson-bright; }
+		.scope-img {
+			width: 100%; height: 100%;
+			background-size: contain; background-position: center; background-repeat: no-repeat;
+		}
+	}
+
+	.holo-reticle {
+		position: absolute;
+		left: 50%; top: 50%;
+		width: 64px; height: 64px;
+		margin-left: -32px; margin-top: -32px;
+		justify-content: center;
+		align-items: center;
+		.holo-img {
+			width: 64px; height: 64px;
+			background-size: contain; background-position: center; background-repeat: no-repeat;
+			opacity: 0.92;
+		}
+		.holo-dot {
+			width: 6px; height: 6px;
+			border-radius: 50%;
+			background-color: #ff2222;
+			box-shadow: 0 0 8px rgba(255, 20, 20, 0.95);
+		}
+	}
+
+	.overlay-otrub {
+		position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+		background-color: #000000; z-index: 450;
+		align-items: center; justify-content: flex-end; flex-direction: column;
+		padding-bottom: 52px;
+
+		.otrub-kill-hint {
+			flex-direction: column;
+			align-items: center;
+			gap: 5px;
+			opacity: 0.72;
+		}
+		.okh-title {
+			font-size: 13px;
+			font-weight: 700;
+			letter-spacing: 3px;
+			color: rgba(210, 75, 75, 0.85);
+		}
+		.okh-sub {
+			font-size: 12px;
+			color: rgba(180, 180, 180, 0.78);
+		}
+		.okh-bar {
+			width: 220px;
+			height: 5px;
+			background-color: rgba(255, 255, 255, 0.14);
+			margin-top: 4px;
+		}
+		.okh-fill {
+			height: 100%;
+			background-color: #d93838;
+		}
+	}
+	.overlay-flashbang {
+		position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+		background-color: #ffffff; z-index: 440;
+	}
+
+	.center-cross {
+		position: absolute;
+		left: 50%; top: 50%;
+		width: 5px; height: 5px;
+		margin-left: -2.5px; margin-top: -2.5px;
+		justify-content: center;
+		align-items: center;
+		.cc-h { position: absolute; width: 5px; height: 1px; background-color: rgba(255, 255, 255, 0.78); box-shadow: 0 0 2px rgba(0, 0, 0, 0.9); }
+		.cc-v { position: absolute; width: 1px; height: 5px; background-color: rgba(255, 255, 255, 0.78); box-shadow: 0 0 2px rgba(0, 0, 0, 0.9); }
+	}
+
+	/* HUD-05: Medical aiming cross (weapon_bandage_sh.lua) */
+	.med-cross {
+		position: absolute;
+		left: 50%; top: 50%;
+		width: 50px; height: 50px;
+		margin-left: -25px; margin-top: -25px;
+		justify-content: center;
+		align-items: center;
+		opacity: 0.34;
+		.mc-h { position: absolute; width: 46px; height: 4px; background-color: #ffffff; }
+		.mc-v { position: absolute; width: 4px; height: 46px; background-color: #ffffff; }
+	}
+
+	.med-hud {
+		position: absolute;
+		bottom: 8%; left: 0; right: 0;
+		flex-direction: column;
+		align-items: center;
+		gap: 3px;
+		z-index: 155;
+		.mh-row {
+			width: 260px;
+			flex-direction: row;
+			align-items: center;
+			justify-content: space-between;
+			gap: 10px;
+			padding: 4px 10px;
+			background-color: rgba(40, 40, 40, 0.73);
+			border: 1px solid rgba(0, 0, 0, 0.75);
+			.mh-lbl { font-size: 12px; font-weight: 700; color: #ffffff; text-shadow: 1px 1px 0 #000; }
+			&.active .mh-lbl { color: #ff2828; }
+		}
+		.mh-bar {
+			width: 82px; height: 10px;
+			background-color: rgba(0, 0, 0, 0.65);
+			border: 1px solid #000000;
+			flex-shrink: 0;
+		}
+		.mh-fill {
+			height: 100%;
+			background-color: rgb(0, 125, 0);
+			&.blood { background-color: rgb(175, 16, 16); }
+		}
+		.mh-hint {
+			margin-top: 2px;
+			font-size: 10px;
+			color: rgba(255, 255, 255, 0.58);
+			text-shadow: 1px 1px 0 #000;
+		}
+	}
+
+	.top-bar {
+		position: absolute; top: 10px; left: 0; right: 0;
+		flex-direction: column; align-items: center; gap: 6px; z-index: 150;
+
+		.phase-pill {
+			flex-direction: row; align-items: center; gap: 10px;
+			padding: 5px 15px;
+			background-color: rgba(10, 11, 14, 0.86);
+			border: 1px solid $border-subtle;
+			border-top: 2px solid $crimson;
+		}
+		.mode-name { font-size: 13px; font-weight: 700; letter-spacing: 1.8px; color: $text-main; }
+		.sub-tag { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; color: $crimson-bright; }
+		.sep { width: 1px; height: 13px; background-color: $border-strong; }
+		.timer {
+			font-family: $font-mono; font-size: 14px; font-weight: 700; color: $text-main;
+			&.warn { color: $warn; }
+		}
+		.waiting-sub {
+			font-size: 11px; color: rgba(235, 232, 224, 0.76);
+			text-shadow: 1px 1px 0 #000;
+		}
+	}
+
+	.mode-bottom-timer {
+		position: absolute; bottom: 26px; left: 0; right: 0; text-align: center;
+		font-family: $font-mono; font-size: 20px; font-weight: 700; color: #ffffff;
+		text-shadow: 2px 2px 0 #000; z-index: 150;
+		&.spec-shift { bottom: 86px; }
+	}
+	.mode-bottom-hint {
+		position: absolute; bottom: 56px; left: 0; right: 0; text-align: center;
+		font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.86);
+		text-shadow: 1px 1px 2px #000; z-index: 150;
+	}
+
+	/* HUD-11: CStrike left money + rising gain + 5s top-center bomb planted banner */
+	.cs-money-wrap {
+		position: absolute; left: 10%; top: 50%; margin-top: -16px;
+		flex-direction: column; align-items: flex-start; gap: 2px; z-index: 150;
+		.cs-money { font-family: $font-mono; font-size: 24px; font-weight: 800; color: #e8e8e8; text-shadow: 2px 2px 0 #000; }
+		.cs-gain { font-family: $font-mono; font-size: 16px; font-weight: 800; color: #4ce66b; text-shadow: 1px 1px 0 #000; }
+	}
+	.cs-bomb-banner {
+		position: absolute; top: 4%; left: 30%; width: 40%; height: 8%;
+		justify-content: center; align-items: center;
+		background-color: rgba(0, 0, 0, 0.71);
+		border: 2px solid rgb(92, 92, 92);
+		z-index: 200;
+		&.lower { top: 20%; }
+		.cs-bomb-txt { font-size: 22px; font-weight: 800; letter-spacing: 3px; color: #ff3c3c; text-shadow: 2px 2px 0 #000; }
+	}
+
+	.def-bottom {
+		position: absolute; bottom: 24px; left: 0; right: 0;
+		flex-direction: column; align-items: center; gap: 2px; z-index: 150;
+		&.spec-shift { bottom: 86px; }
+		.def-wave { font-size: 18px; font-weight: 700; color: rgb(87, 146, 255); text-shadow: 2px 2px 0 #000; }
+		.def-pts { font-size: 12px; font-family: $font-mono; color: #c7e0ff; text-shadow: 1px 1px 0 #000; }
+	}
+
+	.scug-countdown {
+		position: absolute; top: 74%; left: 0; right: 0;
+		flex-direction: column; align-items: center; gap: 2px; z-index: 320;
+		.scug-num { font-family: $font-mono; font-size: 38px; font-weight: 900; color: rgb(255, 55, 55); text-shadow: 2px 2px 0 #000; }
+		.scug-lbl { font-size: 12px; font-weight: 700; letter-spacing: 3px; color: #ff9a9a; text-shadow: 1px 1px 0 #000; }
+	}
+
+	.map-loading-banner {
+		position: absolute; top: 58px; left: 0; right: 0;
+		justify-content: center; align-items: center; z-index: 390;
+		.mlb-txt {
+			padding: 6px 18px;
+			font-size: 13px; font-weight: 800; letter-spacing: 2.5px; color: #fff;
+			background-color: rgba(14, 15, 20, 0.92);
+			border: 1px solid $crimson-bright;
+		}
+	}
+
+	/* HUD-11: Authentic 6-column cl_weapon_selector.lua (top 2%, 10vw zero-gap cols, centered 17px name) */
+	.weapon-selector-wrap {
+		position: absolute; top: 2%; left: 0; right: 0;
+		flex-direction: column; align-items: center; gap: 6px;
+		z-index: 160;
+	}
+	.sel-confirm-hint {
+		font-size: 11px; font-family: $font-mono; font-weight: 700; letter-spacing: 1px;
+		color: rgba(255, 255, 255, 0.78); background-color: rgba(0, 0, 0, 0.65);
+		padding: 2px 10px; text-shadow: 1px 1px 0 #000;
+	}
+	.weapon-selector {
+		width: 100%;
+		flex-direction: row; justify-content: center; align-items: flex-start;
+		gap: 0px;
+
+		.sel-col {
+			width: 10%;
+			min-width: 148px;
+			flex-direction: column;
+			gap: 0px;
+			border-right: 2px solid rgba(0, 0, 0, 0.88);
+		}
+		.sel-num {
+			width: 100%;
+			height: 28px;
+			text-align: center;
+			font-size: 17px;
+			font-weight: 800;
+			color: #ffffff;
+			text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.95);
+			padding: 3px 0;
+		}
+		.sel-items {
+			flex-direction: column;
+			width: 100%;
+			gap: 0px;
+		}
+		.sel-item {
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			padding: 4px 6px;
+			min-height: 27px;
+			background-color: rgba(0, 0, 0, 0.80);
+			border: 2px solid transparent;
+			border-bottom: 2px solid rgba(0, 0, 0, 0.92);
+
+			&.active {
+				min-height: 36px;
+				background: linear-gradient(0deg, rgba(155, 0, 0, 0.78), rgba(0, 0, 0, 0.82));
+				border: 2px solid rgba(255, 0, 0, 0.62);
+				justify-content: space-between;
+				padding: 6px 6px;
+				&.has-icon { min-height: 122px; }
+			}
+			&.equipped {
+				border-left: 3px solid rgba(255, 196, 64, 0.85);
+			}
+		}
+		.sel-name {
+			width: 100%;
+			text-align: center;
+			font-size: 16px;
+			font-weight: 700;
+			color: #ffffff;
+			text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.96);
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.sel-icon {
+			width: 100%; height: 82px;
+			margin-top: 2px;
+			background-size: contain; background-position: center; background-repeat: no-repeat;
+		}
+	}
+
+	/* HUD-04: Target ID (HomigradFontLarge ~22px bold, letter-spacing 0, above EntHints) */
+	.target-id-wrap {
+		position: absolute; top: 53.2%; left: 0; right: 0;
+		justify-content: center; align-items: center;
+		.target-name { font-size: 22px; font-weight: 700; letter-spacing: 0px; }
+	}
+
+	/* HUD-05: Borderless Subrole Ability prompt with text-width sweep bar */
+	.ability-floating {
+		position: absolute; top: 57%; left: 0; right: 0;
+		flex-direction: column; align-items: center; gap: 3px;
+		.ability-lbl {
+			font-size: 14px; font-weight: 700; color: rgb(225, 105, 25);
+			text-shadow: 1px 1px 0 #000;
+		}
+		.ability-sweep {
+			width: 220px; height: 3px; background-color: rgba(0, 0, 0, 0.55);
+			.ability-sweep-fill { height: 100%; background-color: rgb(225, 105, 25); }
+		}
+	}
+
+	/* HUD-05: Borderless EntHints (rgba(0,0,0,0.78), 2px radius, two-tier typography) */
+	.ent-hint-wrap {
+		position: absolute; top: 60.5%; left: 0; right: 0;
+		justify-content: center; align-items: center;
+		.ent-hint-card {
+			flex-direction: column; align-items: center; gap: 2px;
+			padding: 5px 12px;
+			background-color: rgba(0, 0, 0, 0.78);
+			border-radius: 2px;
+		}
+		.eh-title { font-size: 13px; font-weight: 500; color: #ffffff; }
+		.eh-sub {
+			font-size: 11px; font-weight: 400; color: rgb(155, 155, 155);
+			&.danger { color: rgb(215, 25, 25); font-weight: 700; }
+			&.accent { color: #eae8e3; font-family: $font-mono; }
+		}
+	}
+
+	/* HUD-10: Chemist vertical orange-to-red accumulation bar (#437 #6: shifts left when F4 panel opens) */
+	.chem-bar {
+		position: absolute; right: 20px; top: 50%; margin-top: -80px;
+		flex-direction: column; align-items: center;
+		padding: 5px;
+		background-color: rgba(50, 50, 50, 0.85);
+		border: 1px solid rgba(0, 0, 0, 0.9);
+		transition: right 0.2s ease-out;
+		&.shifted { right: 332px; }
+		.chem-track {
+			position: relative;
+			width: 20px; height: 140px;
+			background-color: rgba(12, 12, 14, 0.85);
+			justify-content: flex-end;
+			align-items: center;
+		}
+		.chem-fill {
+			width: 100%;
+			background: linear-gradient(0deg, rgb(150, 80, 0), rgb(185, 20, 10));
+		}
+		.chem-in {
+			position: absolute;
+			font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ffffff;
+			text-shadow: 1px 1px 0 #000;
+		}
+	}
+
+	/* HUD-10: F4 Traitor Panel with double border, 6px radius, smooth slide */
+	.traitor-panel {
+		position: absolute; right: 18px; top: 50%; margin-top: -140px;
+		width: 300px; height: 280px;
+		background-color: rgba(30, 0, 0, 0.90);
+		border: 2px solid rgb(180, 0, 0);
+		border-radius: 6px;
+		padding: 4px;
+		backdrop-filter: blur(8px);
+		z-index: 180;
+		transform: translateX(340px);
+		opacity: 0;
+		transition: transform 0.22s ease-out, opacity 0.18s ease-out;
+
+		&.open { transform: translateX(0px); opacity: 1; pointer-events: auto; }
+		&.assistant { height: 200px; margin-top: -100px; }
+
+		.tp-inner {
+			width: 100%; height: 100%;
+			flex-direction: column; justify-content: space-between;
+			padding: 10px 12px; gap: 6px;
+			border: 1px solid rgba(90, 0, 0, 0.59);
+			border-radius: 4px;
+		}
+		.tp-head { flex-direction: column; align-items: center; gap: 1px; border-bottom: 1px solid rgba(255, 60, 60, 0.35); padding-bottom: 5px; }
+		.tp-title { font-size: 16px; font-weight: 800; letter-spacing: 2px; color: #ff3c3c; }
+		.tp-sub { font-size: 10px; color: #c78888; }
+		.tp-words-box { flex-direction: column; align-items: center; gap: 2px; }
+		.tp-word { font-size: 22px; font-weight: 800; color: rgb(255, 80, 80); letter-spacing: 1.5px; text-shadow: 1px 1px 0 #000; }
+		.tp-sec { flex-direction: column; gap: 3px; flex-grow: 1; min-height: 0; }
+		.tp-k { font-size: 11px; letter-spacing: 1px; color: #d8a0a0; font-weight: 700; text-align: center; }
+		.tp-list { flex-direction: column; gap: 3px; @include z-scroll; }
+		.tp-row {
+			flex-direction: row; justify-content: center; font-size: 12px; padding: 3px 6px;
+			background-color: rgba(0, 0, 0, 0.35); flex-shrink: 0;
+			&.dead { opacity: 0.45; .tp-name { color: #ff6e6e; } }
+		}
+		.tp-name { color: #f0e6e6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.tp-foot { font-size: 10px; color: #c78888; border-top: 1px solid rgba(255, 60, 60, 0.3); padding-top: 4px; text-align: center; }
+	}
+
+	.status-badges {
+		position: absolute; left: 22px; bottom: 26px;
+		flex-direction: column; align-items: flex-start; gap: 4px;
+		.badge {
+			font-size: 11px; font-weight: 700; letter-spacing: 1.1px; padding: 3px 8px;
+			background-color: rgba(10, 11, 14, 0.84); border-left: 3px solid $good; color: #8ce3a6;
+		}
+	}
+
+	.fake-banner {
+		position: absolute; bottom: 33%; left: 0; right: 0;
+		flex-direction: column; align-items: center; gap: 2px;
+		.fake-title { font-size: 12px; font-weight: 700; letter-spacing: 2px; color: $warn; text-shadow: 1px 1px 0 #000; }
+		.fake-keys { font-size: 11px; color: rgba(230, 228, 222, 0.8); padding: 2px 10px; background-color: rgba(0, 0, 0, 0.65); border-radius: 2px; }
+	}
+
+	/* HUD-12: Authentic bottom-center borderless TK Forgive prompt */
+	.forgive-prompt {
+		position: absolute; bottom: 24px; left: 0; right: 0; text-align: center;
+		font-size: 15px; font-weight: 600; color: #ffffff;
+		text-shadow: 1px 1px 2px #000; z-index: 220;
+		&.lifted { bottom: 112px; }
+	}
+
+	/* HUD-06: Inner-Monologue at bottom 16.67%, lifted above .med-hud when holding medicine */
+	.notify-stack {
+		position: absolute; bottom: 16.67%; left: 0; right: 0;
+		flex-direction: column; align-items: center; z-index: 210;
+		&.med-shift { bottom: 32%; }
+		&.above-otrub { z-index: 465; }
+
+		.notify-line {
+			position: relative;
+			font-family: $font-notify;
+			font-size: 15px; font-weight: 400; text-align: center; max-width: 780px;
+			text-shadow: 1.5px 1.5px 0 rgb(40, 40, 40);
+			&.berserk {
+				font-family: $font-berserk; font-size: 22px; font-weight: 700;
+				color: #ff2020; text-shadow: 0 0 10px rgba(255, 20, 20, 0.9), 2px 2px 0 #000;
+			}
+			&.tone-neutral { color: #eceae4; }
+			&.tone-warn { color: #f4c152; }
+			&.tone-danger { color: #ff4848; }
+			&.tone-good { color: #6be08e; }
+			&.tone-info { color: #84baf7; }
+			&.tone-traitor { color: #ff2626; }
+		}
+	}
+
+	/* HUD-02 & #437 #4: Bottom-anchored floating ammo stack (never clips on 720p) */
+	.mag-stack {
+		position: absolute;
+		right: 24.5%;
+		bottom: 5%;
+		width: 84px;
+		height: 172px;
+		z-index: 165;
+
+		.mag-bullet-img {
+			position: absolute;
+			width: 76px;
+			height: 36px;
+			background-size: contain;
+			background-position: right center;
+			background-repeat: no-repeat;
+		}
+		.mag-bullet-fallback {
+			position: absolute;
+			width: 58px;
+			height: 13px;
+			background: linear-gradient(90deg, rgba(215, 178, 92, 0.92) 0%, rgba(238, 208, 126, 0.96) 68%, rgba(196, 118, 62, 0.95) 100%);
+			border-radius: 2px 10px 10px 2px;
+		}
+	}
+
+	.mag-drum-row {
+		position: absolute;
+		right: 24.5%;
+		bottom: 10%;
+		flex-direction: row;
+		gap: 5px;
+		z-index: 165;
+		.md-slot {
+			width: 24px; height: 24px; border-radius: 50%;
+			justify-content: center; align-items: center;
+			background-color: rgba(12, 14, 18, 0.85);
+			border: 2px solid rgba(255, 255, 255, 0.28);
+			label { font-family: $font-mono; font-size: 13px; font-weight: 800; color: $text-dim; }
+			&.live { border-color: #eab338; background-color: rgba(185, 125, 20, 0.45); label { color: #ffe08a; } }
+			&.spent { border-color: #7c5c42; background-color: rgba(65, 45, 32, 0.55); label { color: #a89078; } }
+			&.mystery { border-color: $crimson-bright; background-color: rgba(130, 16, 16, 0.45); label { color: #ff8e8e; } }
+		}
+	}
+
+	.mag-readout {
+		position: absolute;
+		left: 78.5%;
+		bottom: 8.5%;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+		z-index: 165;
+
+		.mr-spare {
+			font-family: $font-main;
+			font-size: 24px;
+			font-weight: 500;
+			color: #ffffff;
+			text-shadow: 2px 2px 0 #000000;
+			&.empty { color: rgba(255, 110, 110, 0.82); }
+		}
+		.mr-phrase {
+			font-family: $font-main;
+			font-size: 18px;
+			font-weight: 500;
+			color: #e6e4de;
+			text-shadow: 2px 2px 0 #000000;
+		}
+		.mr-safe {
+			font-family: $font-mono;
+			font-size: 13px;
+			font-weight: 800;
+			letter-spacing: 1.8px;
+			color: #ff3c3c;
+			text-shadow: 1px 1px 0 #000000;
+		}
+	}
+
+	.radio-pill {
+		position: absolute; right: 22px; bottom: 18px;
+		flex-direction: row; align-items: center; gap: 8px;
+		padding: 4px 10px;
+		background-color: rgba(0, 0, 0, 0.72);
+		border-right: 3px solid $text-muted;
+		&.on { border-right-color: $good; }
+		.rp-freq { font-size: 12px; font-family: $font-mono; font-weight: 700; color: $text-main; }
+		.rp-hint { font-size: 10px; color: $text-dim; }
+	}
+
+	/* HUD-12 & #435 #6: Clean 2-line Spectator HUD docked cleanly at bottom 18px */
+	.spec-bar {
+		position: absolute; bottom: 18px; left: 0; right: 0;
+		flex-direction: column; align-items: center; gap: 2px; z-index: 155;
+		.spec-line {
+			font-size: 17px; font-weight: 600; color: #ffffff; text-shadow: 1px 1px 2px #000;
+			&.dim { font-size: 15px; color: rgba(235, 235, 235, 0.85); }
+		}
+		.spec-keys {
+			margin-top: 4px;
+			font-size: 11px; color: rgba(220, 220, 220, 0.72); text-shadow: 1px 1px 0 #000;
+		}
+	}
+
+	/* HUD-08: Authentic Full-Screen Role Intro (y=10% / 50% / 90%, split black fade) */
+	.role-intro {
+		position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+		z-index: 300;
+		.ri-black {
+			position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+			background-color: #000000;
+		}
+		.ri-content {
+			position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+		}
+		.ri-mode {
+			position: absolute; top: 10%; left: 0; right: 0; text-align: center;
+			font-size: 38px; font-weight: 400; letter-spacing: 1px; color: #00a2ff;
+		}
+		.ri-center {
+			position: absolute; top: 47%; left: 0; right: 0;
+			flex-direction: column; align-items: center; gap: 6px;
+		}
+		.ri-you {
+			font-size: 42px; font-weight: 700; letter-spacing: 1px; color: #ffffff;
+			text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.85);
+		}
+		.ri-sub {
+			font-size: 20px; font-weight: 600; color: #eae8e3; text-shadow: 1px 1px 3px #000;
+			&.occ { color: rgb(0, 120, 190); }
+			&.traitor { color: #ff4444; }
+		}
+		.ri-words {
+			font-size: 18px; font-weight: 700; font-family: $font-mono; color: #ff6060;
+			text-shadow: 1px 1px 3px #000;
+		}
+		.ri-desc {
+			position: absolute; top: 89%; left: 10%; right: 10%; text-align: center;
+			font-size: 19px; font-weight: 500; color: #ffffff; text-shadow: 1px 1px 3px #000;
+		}
+	}
+
+	/* HUD-09: Right-Aligned ZFrame Round-End Scoreboard (hard 50/50 split rows, 3-col) */
+	.round-end {
+		position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+		justify-content: flex-end; align-items: center; padding-right: 3.1%;
+		z-index: 350; pointer-events: none;
+
+		.re-frame {
+			width: 40%; height: 83%;
+			flex-direction: column;
+			background: $zframe-wash;
+			border: 2.5px solid rgba(255, 0, 0, 0.50);
+			backdrop-filter: blur(8px);
+			padding: 12px 14px; gap: 8px;
+			pointer-events: all;
+		}
+		.re-top { flex-direction: row; align-items: flex-start; gap: 10px; flex-shrink: 0; }
+		.re-close {
+			padding: 4px 14px; font-size: 13px; font-weight: 700; color: #fff;
+			background-color: rgba(0, 0, 0, 0.45); border: 2.5px solid rgb(122, 122, 122); cursor: pointer;
+			flex-shrink: 0;
+			&:hover { background-color: $crimson; border-color: #fff; }
+		}
+		.re-hdr-txt { flex-direction: column; flex-grow: 1; align-items: center; }
+		.re-winner { font-size: 24px; font-weight: 800; letter-spacing: 1.5px; color: #ffffff; text-shadow: 1px 1px 3px #000; text-align: center; }
+		.re-sub { font-size: 14px; color: #ff8c8c; text-align: center; }
+		.re-col-hdr {
+			flex-direction: row; justify-content: space-between; align-items: center;
+			padding: 0 20px; gap: 10px; flex-shrink: 0;
+			label { font-size: 10px; font-family: $font-mono; font-weight: 800; letter-spacing: 1.2px; color: $text-muted; text-shadow: none; }
+		}
+		.re-rows {
+			flex-direction: column; flex-grow: 1; gap: 4px; padding: 6px;
+			border: 2.5px solid rgba(255, 0, 0, 0.50);
+			background-color: rgba(0, 0, 0, 0.25);
+			@include z-scroll;
+		}
+		.re-row {
+			height: 50px; min-height: 50px;
+			flex-direction: row; justify-content: space-between; align-items: center;
+			padding: 0 14px; gap: 10px; flex-shrink: 0;
+			border: 1px solid rgba(0, 0, 0, 0.6);
+			&.row-red { background: linear-gradient(180deg, rgb(130, 10, 10) 0%, rgb(130, 10, 10) 50%, rgb(160, 30, 30) 50%, rgb(160, 30, 30) 100%); }
+			&.row-red-dead { background: linear-gradient(180deg, rgb(130, 10, 10) 0%, rgb(130, 10, 10) 50%, rgb(75, 75, 75) 50%, rgb(75, 75, 75) 100%); }
+			&.row-blue { background: linear-gradient(180deg, rgb(10, 10, 160) 0%, rgb(10, 10, 160) 50%, rgb(40, 40, 160) 50%, rgb(40, 40, 160) 100%); }
+			&.row-blue-incap { background: linear-gradient(180deg, rgb(10, 10, 160) 0%, rgb(10, 10, 160) 50%, rgb(75, 75, 75) 50%, rgb(75, 75, 75) 100%); }
+			&.row-gray { background: linear-gradient(180deg, rgb(85, 85, 85) 0%, rgb(85, 85, 85) 50%, rgb(75, 75, 75) 50%, rgb(75, 75, 75) 100%); }
+			&.row-gold {
+				background: linear-gradient(180deg, rgb(217, 201, 99) 0%, rgb(217, 201, 99) 50%, rgb(207, 181, 59) 50%, rgb(207, 181, 59) 100%);
+				label { color: #161204; text-shadow: none; }
+			}
+		}
+		.re-col-rp { width: 45%; font-size: 15px; font-weight: 700; color: #ffffff; text-shadow: 1px 1px 0 #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.re-col-nick { width: 40%; font-size: 15px; font-weight: 700; color: #ffffff; text-align: center; text-shadow: 1px 1px 0 #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.re-col-kills { width: 15%; font-size: 16px; font-family: $font-mono; font-weight: 800; color: #ffffff; text-align: right; text-shadow: 1px 1px 0 #000; }
+		.re-next { font-size: 12px; font-family: $font-mono; color: $text-dim; text-align: center; flex-shrink: 0; }
+	}
+
+	/* HUD-12, #124 #4: RTV Map Vote Overlay (ZFrame) */
+	.rtv-overlay {
+		position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+		justify-content: center; align-items: center;
+		z-index: 380; pointer-events: none;
+
+		.rtv-frame {
+			width: 50%; max-height: 92%;
+			flex-direction: column;
+			background: $zframe-wash;
+			border: 2px solid $zframe-border;
+			backdrop-filter: blur(10px);
+			padding: 14px 18px; gap: 10px;
+			pointer-events: all;
+		}
+		.rtv-head { flex-direction: row; align-items: center; justify-content: space-between; border-bottom: 1px solid $border-crimson; padding-bottom: 8px; flex-shrink: 0; }
+		.rtv-title { font-size: 24px; font-weight: 800; color: #ffffff; text-shadow: 1px 1px 4px #000; }
+		.rtv-timer { font-size: 13px; font-family: $font-mono; font-weight: 700; color: #ff8080; }
+		.rtv-exit {
+			padding: 4px 14px; font-size: 12px; font-weight: 700; color: #fff;
+			background-color: rgba(0, 0, 0, 0.5); border: 1px solid #ef2f2f; cursor: pointer;
+			&:hover { background-color: $crimson; }
+		}
+		.rtv-list { flex-direction: column; gap: 5px; flex-grow: 1; @include z-scroll; }
+		.rtv-btn {
+			position: relative; height: 46px; flex-direction: row; align-items: center;
+			padding: 0 12px; gap: 10px; flex-shrink: 0; overflow: hidden;
+			background-color: rgba(0, 0, 0, 0.45);
+			border: 1px solid rgba(239, 47, 47, 0.72);
+			cursor: pointer;
+			&:hover { background-color: rgba(155, 0, 0, 0.35); }
+			&.mine { border: 2px solid #ff4444; background-color: rgba(140, 16, 16, 0.35); }
+			&.winner { border: 2px solid #ff3333; background-color: rgba(135, 16, 16, 0.55); }
+			&.winner.pulse { border-color: #ffffff; background-color: rgba(215, 24, 24, 0.78); }
+		}
+		.rtv-bg {
+			position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+			background-size: cover; background-position: center;
+			opacity: 0.16;
+		}
+		.rtv-bar {
+			position: absolute; top: 0; left: 0; bottom: 0;
+			background-color: rgba(169, 0, 0, 0.52);
+		}
+		.rtv-thumb {
+			width: 60px; height: 34px; background-size: cover; background-position: center;
+			border: 1px solid rgba(255, 255, 255, 0.25); flex-shrink: 0;
+			justify-content: center; align-items: center;
+			&.fallback { background-color: rgba(20, 22, 28, 0.85); }
+			.rtv-badge { font-family: $font-mono; font-size: 11px; font-weight: 800; color: $text-dim; letter-spacing: 1px; }
+		}
+		.rtv-name { font-size: 15px; font-weight: 700; color: #ffffff; flex-grow: 1; text-shadow: 1px 1px 3px #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.rtv-cnt { font-size: 15px; font-family: $font-mono; font-weight: 800; color: #ffd27d; text-shadow: 1px 1px 3px #000; flex-shrink: 0; }
+	}
+
+	/* Admin-Only Live Health Debug Overlay */
+	.health-debug-panel {
+		position: absolute;
+		right: 18px;
+		top: 96px;
+		width: 312px;
+		padding: 10px 12px;
+		flex-direction: column;
+		background: $zframe-wash;
+		border: 1.5px solid $zframe-border;
+		border-top: 2px solid $crimson-bright;
+		backdrop-filter: blur(8px);
+		pointer-events: none;
+		z-index: 210;
+
+		.hd-title {
+			font-size: 11px;
+			font-weight: 800;
+			letter-spacing: 1.6px;
+			color: $crimson-bright;
+			padding-bottom: 4px;
+			margin-bottom: 8px;
+			border-bottom: 1px solid $border-crimson;
+			flex-shrink: 0;
+		}
+
+		.hd-silhouette {
+			width: 100%;
+			height: 215px;
+			flex-shrink: 0;
+			position: relative;
+			background-color: rgba(255, 255, 255, 0.02);
+			border: 1px solid $border-subtle;
+			margin-bottom: 8px;
+
+			.part {
+				position: absolute;
+				justify-content: center;
+				align-items: center;
+				border-radius: 5px;
+				border: 1px solid rgba(255, 255, 255, 0.16);
+				&.ok { background-color: rgba(63, 178, 98, 0.32); border-color: rgba(63, 178, 98, 0.7); }
+				&.mild { background-color: rgba(180, 196, 62, 0.42); border-color: rgba(200, 215, 70, 0.8); }
+				&.warn { background-color: rgba(223, 160, 40, 0.56); border-color: $warn; }
+				&.crit { background-color: rgba(220, 32, 32, 0.78); border-color: $crimson-bright; }
+				&.amp { background-color: rgba(20, 20, 24, 0.8); border-color: rgba(255,255,255,0.12); opacity: 0.35; }
+				&.bnd-wrap { border: 2px solid #eceae0; }
+				&.tq-wrap { border: 2px solid $warn; }
+			}
+			.bp-tag { font-size: 10px; font-weight: 800; font-family: $font-mono; color: #fff; }
+			.bp-head { width: 34px; height: 34px; border-radius: 50%; left: 127px; top: 10px; }
+			.bp-neck { width: 16px; height: 10px; left: 136px; top: 45px; border-radius: 2px; }
+			.bp-torso { width: 54px; height: 42px; left: 117px; top: 56px; }
+			.bp-abd { width: 46px; height: 26px; left: 121px; top: 99px; }
+			.bp-pelvis { width: 50px; height: 18px; left: 119px; top: 126px; }
+			.bp-arm-l { width: 18px; height: 74px; left: 96px; top: 58px; }
+			.bp-arm-r { width: 18px; height: 74px; left: 174px; top: 58px; }
+			.bp-leg-l { width: 22px; height: 60px; left: 119px; top: 146px; }
+			.bp-leg-r { width: 22px; height: 60px; left: 147px; top: 146px; }
+
+			.art-flag {
+				position: absolute; font-size: 9px; font-weight: 800; color: $crimson-bright;
+				background-color: rgba(50, 5, 5, 0.9); padding: 1px 4px; border: 1px solid $crimson-bright;
+				&.f-neck { left: 168px; top: 38px; }
+				&.f-la { left: 40px; top: 84px; }
+				&.f-ra { left: 198px; top: 84px; }
+				&.f-ll { left: 66px; top: 166px; }
+				&.f-rl { left: 176px; top: 166px; }
+			}
+			.med-dressings {
+				position: absolute; left: 6px; top: 6px;
+				flex-direction: column; gap: 3px;
+				.md-pill {
+					font-size: 9px; font-family: $font-mono; font-weight: 800; padding: 1px 5px;
+					&.bnd { background-color: rgba(230, 230, 220, 0.16); border: 1px solid rgba(230, 230, 220, 0.45); color: #f0eee6; }
+					&.tq { background-color: rgba(200, 120, 20, 0.28); border: 1px solid $warn; color: #f8d483; }
+					&.crit { background-color: rgba(196, 20, 20, 0.36); border: 1px solid $crimson-bright; color: #ff9c9c; }
+				}
+			}
+		}
+
+		.hd-vitals {
+			flex-direction: column;
+			gap: 3px;
+			.v-row { flex-direction: row; justify-content: space-between; font-size: 11px; }
+			.vl { color: $text-dim; font-weight: 700; letter-spacing: 0.6px; }
+			.vv { font-family: $font-mono; color: $text-main; }
+		}
+
+		.v-bar {
+			width: 100%; height: 5px; background-color: rgba(255, 255, 255, 0.08); margin-bottom: 3px;
+			.v-fill {
+				height: 100%;
+				&.red { background-color: $crimson-bright; }
+				&.blue { background-color: $info; }
+				&.green { background-color: $good; }
+				&.amber { background-color: $warn; }
+			}
+		}
+
+		.v-grid {
+			margin-top: 4px;
+			flex-direction: row;
+			flex-wrap: wrap;
+			gap: 4px;
+			.vg {
+				width: 48.5%;
+				padding: 4px 6px;
+				background-color: $bg-card;
+				border: 1px solid $border-subtle;
+				flex-direction: row;
+				justify-content: space-between;
+				.k { font-size: 10px; color: $text-muted; font-weight: 700; }
+				.v {
+					font-size: 11px; font-family: $font-mono; font-weight: 700;
+					&.danger { color: $crimson-bright; }
+					&.warn { color: $warn; }
+				}
+			}
+		}
+	}
+}

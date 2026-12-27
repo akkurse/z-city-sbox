@@ -1,0 +1,373 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	// Cross-agent debounce timestamps (#124 #1, #162, #165 #1)
+	public static float SuppressOpenUntil { get; private set; }
+	public static float LastClosedAt { get; private set; }
+
+	private const int MaxChatLength = 256;
+
+	private TextEntry _entry;
+	private Panel _chatLog;
+	private Panel _pulsePanel;
+	private ZPlayerData _cachedLocalPd;
+	private float _nextPdScanAt;
+	private string _draft = "";
+	private bool _wasOpen;
+	private bool _needsFocus;
+	private int _lastChatVer = -1;
+	private int _scrollToBottomFrames;
+	private bool _hitCapBlip;
+	private readonly List<string> _sentHistory = new();
+	private int _historyCursor = -1;
+	private string _savedDraftBeforeHistory = "";
+
+	private ZPlayerData GetCachedLocalPd( ZPlayer ply )
+	{
+		if ( ply is not null && ply.PlayerData.IsValid() )
+		{
+			_cachedLocalPd = ply.PlayerData;
+			return _cachedLocalPd;
+		}
+		if ( _cachedLocalPd.IsValid() ) return _cachedLocalPd;
+		if ( Time.Now >= _nextPdScanAt )
+		{
+			_nextPdScanAt = Time.Now + 0.5f;
+			_cachedLocalPd = ZPlayerData.Local;
+		}
+		return _cachedLocalPd.IsValid() ? _cachedLocalPd : null;
+	}
+
+	private static string CssFloat( float v ) => v.ToString( "0.##", System.Globalization.CultureInfo.InvariantCulture );
+
+	private static List<(string Text, bool IsUrl)> SplitTextWithUrls( string text )
+	{
+		var parts = new List<(string, bool)>();
+		if ( string.IsNullOrEmpty( text ) ) return parts;
+		int pos = 0;
+		while ( pos < text.Length )
+		{
+			int httpIdx = text.IndexOf( "http://", pos, StringComparison.OrdinalIgnoreCase );
+			int httpsIdx = text.IndexOf( "https://", pos, StringComparison.OrdinalIgnoreCase );
+			int next = (httpIdx >= 0 && httpsIdx >= 0) ? Math.Min( httpIdx, httpsIdx ) : Math.Max( httpIdx, httpsIdx );
+			if ( next < 0 )
+			{
+				parts.Add( (text[pos..], false) );
+				break;
+			}
+			if ( next > pos )
+				parts.Add( (text[pos..next], false) );
+			int end = next;
+			while ( end < text.Length && !char.IsWhiteSpace( text[end] ) )
+				end++;
+			int cleanEnd = end;
+			while ( cleanEnd > next && text[cleanEnd - 1] is '.' or ',' or ')' or ']' or ';' or '!' or '?' )
+				cleanEnd--;
+			string url = text[next..cleanEnd];
+			if ( url.Length > 8 )
+				parts.Add( (url, true) );
+			else
+				parts.Add( (text[next..end], false) );
+			if ( cleanEnd < end && url.Length > 8 )
+				parts.Add( (text[cleanEnd..end], false) );
+			pos = end;
+		}
+		return parts;
+	}
+
+	private static void OpenChatUrl( string url )
+	{
+		if ( string.IsNullOrWhiteSpace( url ) ) return;
+		try
+		{
+			Game.Overlay.OpenUrl( url );
+		}
+		catch
+		{
+			Clipboard.SetText( url );
+			ZNotify.PushSystemChatLocal( $"Link copied to clipboard: {url}", ZNotifyTone.Info );
+		}
+	}
+
+	private void CloseChat()
+	{
+		if ( _entry.IsValid() ) _entry.Blur();
+		_entry = null;
+		_needsFocus = false;
+		_historyCursor = -1;
+		LastClosedAt = Time.Now;
+		SuppressOpenUntil = Time.Now + 0.15f;
+		ZPlayer.ChatInputOpen = false;
+	}
+
+	protected override void OnDestroy()
+	{
+		_cachedLocalPd = null;
+		CloseChat();
+	}
+
+	protected override void OnUpdate()
+	{
+		if ( ZPlayer.ChatInputOpen && Input.EscapePressed )
+		{
+			// #432 #20: Clear cancelled draft on ESC so stale text doesn't reappear next open
+			_draft = "";
+			if ( _entry.IsValid() ) _entry.Text = "";
+			CloseChat();
+		}
+
+		bool open = ZPlayer.ChatInputOpen;
+		if ( open != _wasOpen )
+			SetClass( "open", open );
+
+		// Drive smooth red glow pulse directly via style opacity (zero Razor DOM rebuilds while open!)
+		if ( open && _pulsePanel.IsValid() )
+			_pulsePanel.Style.Opacity = (52f + MathF.Sin( Time.Now * 2.2f ) * 16f) / 255f;
+
+		if ( open && !_wasOpen )
+		{
+			_needsFocus = true;
+			_historyCursor = -1;
+			// #435 #7: Scroll to bottom across 2 frames after Razor expands all 100 messages
+			_scrollToBottomFrames = 2;
+			if ( _chatLog.IsValid() )
+				_chatLog.PreferScrollToBottom = true;
+		}
+		else if ( !open && _wasOpen )
+		{
+			if ( _entry.IsValid() ) _entry.Blur();
+			_entry = null;
+			_needsFocus = false;
+			_scrollToBottomFrames = 0;
+			_historyCursor = -1;
+			LastClosedAt = Time.Now;
+			SuppressOpenUntil = Time.Now + 0.15f;
+		}
+
+		// #124 #1 CRITICAL Focus fix: require _entry.IsValid() and keep focusing until HasFocus
+		if ( open && _needsFocus && _entry.IsValid() )
+		{
+			_entry.Text = _draft;
+			_entry.Focus();
+			if ( _entry.HasFocus )
+				_needsFocus = false;
+		}
+
+		// Enforce 256-char cap with authentic common/talk.wav blip + Up/Down sent history (#124 #1)
+		if ( open && _entry.IsValid() )
+		{
+			string cur = _entry.Text ?? "";
+			if ( cur.Length > MaxChatLength )
+			{
+				_draft = cur[..MaxChatLength];
+				_entry.Text = _draft;
+				if ( !_hitCapBlip )
+				{
+					_hitCapBlip = true;
+					ZMath.PlayChatTalk();
+				}
+			}
+			else
+			{
+				_draft = cur;
+				if ( cur.Length < MaxChatLength ) _hitCapBlip = false;
+			}
+
+			if ( _sentHistory.Count > 0 && _entry.HasFocus )
+			{
+				if ( Input.Keyboard.Pressed( "up" ) )
+				{
+					if ( _historyCursor < 0 ) _savedDraftBeforeHistory = _draft;
+					_historyCursor = Math.Min( _sentHistory.Count - 1, _historyCursor + 1 );
+					_draft = _sentHistory[_sentHistory.Count - 1 - _historyCursor];
+					_entry.Text = _draft;
+				}
+				else if ( Input.Keyboard.Pressed( "down" ) && _historyCursor >= 0 )
+				{
+					_historyCursor--;
+					_draft = _historyCursor < 0 ? _savedDraftBeforeHistory : _sentHistory[_sentHistory.Count - 1 - _historyCursor];
+					_entry.Text = _draft;
+				}
+			}
+		}
+
+		// #435 #7: Complete post-layout open scroll without hijacking manual upward scroll when reading history
+		if ( _chatLog.IsValid() )
+		{
+			if ( _scrollToBottomFrames > 0 )
+			{
+				_scrollToBottomFrames--;
+				_chatLog.PreferScrollToBottom = true;
+				_chatLog.TryScrollToBottom();
+			}
+			if ( ZNotify.ChatVersion != _lastChatVer )
+			{
+				_lastChatVer = ZNotify.ChatVersion;
+				if ( !open )
+				{
+					_chatLog.PreferScrollToBottom = true;
+					_chatLog.TryScrollToBottom();
+				}
+			}
+		}
+
+		_wasOpen = open;
+	}
+
+	private void OnSubmit()
+	{
+		var txt = (_entry.IsValid() ? _entry.Text : _draft) ?? "";
+		if ( txt.Length > MaxChatLength ) txt = txt[..MaxChatLength];
+		if ( !string.IsNullOrWhiteSpace( txt ) )
+		{
+			bool whisper = Input.Down( "Walk" );
+			ZGameManager.Current?.SendChatMessageRpc( txt, whisper );
+			if ( _sentHistory.Count == 0 || _sentHistory[^1] != txt )
+			{
+				_sentHistory.Add( txt );
+				if ( _sentHistory.Count > 20 ) _sentHistory.RemoveAt( 0 );
+			}
+		}
+		_draft = "";
+		if ( _entry.IsValid() ) { _entry.Text = ""; }
+		CloseChat();
+	}
+
+	protected override int BuildHash()
+	{
+		bool open = ZPlayer.ChatInputOpen;
+		var chat = ZNotify.Chat;
+		int chatCount = chat.Count;
+
+		// When chat is closed, only tick Razor rebuilds during active message fade-in (<0.45s) or fade-out (14.8..20.5s)!
+		// When no recent messages are visible (<20.5s), return a stable constant hash (0 DOM rebuilds/sec!).
+		if ( !open )
+		{
+			float now = Time.Now;
+			bool hasVisible = false;
+			bool hasFading = false;
+			int visibleCount = 0;
+			int start = Math.Max( 0, chatCount - 100 );
+			for ( int i = chatCount - 1; i >= start; i-- )
+			{
+				var msg = chat[i];
+				if ( msg is null ) continue;
+				float age = now - msg.CreatedAt;
+				if ( age > 20.5f ) break;
+				hasVisible = true;
+				visibleCount++;
+				if ( age < 0.45f || age >= 14.8f )
+					hasFading = true;
+			}
+			if ( !hasVisible ) return 0;
+			int fadeTick = hasFading ? (int)(now * 8f) : 0;
+			return HashCode.Combine( false, ZNotify.ChatVersion, visibleCount, fadeTick );
+		}
+
+		var p = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var org = p is not null && p.Organism.IsValid() ? p.Organism : null;
+		var pd = GetCachedLocalPd( p );
+		return HashCode.Combine(
+			true,
+			ZNotify.ChatVersion,
+			org?.Otrub ?? false,
+			pd?.Role ?? ZRole.None,
+			_draft.Length >= MaxChatLength
+		);
+	}
+}
+
+<root>
+	@{
+		var ply = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var org = ply is not null && ply.Organism.IsValid() ? ply.Organism : null;
+		var pd = GetCachedLocalPd( ply );
+		bool open = ZPlayer.ChatInputOpen;
+		bool otrub = org?.Otrub ?? false;
+		bool isTraitor = pd?.Role == ZRole.Traitor;
+		string placeholder = isTraitor
+			? "Say... (/w · /r · /me · /roll · /t · !rtv)"
+			: "Say... (/w · /r · /me · /roll · !rtv)";
+		var chatList = ZNotify.Chat;
+		int chatStart = Math.Max( 0, chatList.Count - 100 );
+	}
+	<div class="chat-box @(open ? "active" : "")">
+		@if ( open )
+		{
+			<div class="chat-pulse" @ref="_pulsePanel"></div>
+		}
+		<div class="chat-log @(!open ? "closed" : "")" @ref="_chatLog">
+			@for ( int ci = chatStart; ci < chatList.Count; ci++ )
+			{
+				var msg = chatList[ci];
+				if ( msg is null ) continue;
+				float age = Time.Now - msg.CreatedAt;
+				// #124 #1: 15s hold + 5s fade-out (20s total) + 0.35s fade-in
+				if ( !open && age > 20f ) continue;
+				float fadeIn = Math.Clamp( age / 0.35f, 0f, 1f );
+				float fadeOut = open ? 1f : (age <= 15f ? 1f : Math.Clamp( (20f - age) / 5f, 0f, 1f ));
+				float op = fadeIn * fadeOut;
+				bool isDead = msg.Channel == ZChatChannel.Dead;
+				string rawSender = msg.Sender ?? "";
+				bool isWhisper = msg.IsWhisper || rawSender.Contains( "(whisper)", StringComparison.OrdinalIgnoreCase );
+				string sender = rawSender.Replace( "(whisper)", "", StringComparison.OrdinalIgnoreCase ).Trim();
+				string text = msg.Text ?? "";
+				string lineFont = msg.IsBerserk ? "font-berserk" : msg.IsFurry ? "font-pixel" : "";
+				<div class="chat-line @lineFont" style="opacity: @CssFloat( op );">
+					@if ( isWhisper )
+					{
+						<label class="cl-whisper">[whisper]</label>
+					}
+					@if ( isDead )
+					{
+						<label class="cl-dead">*DEAD*</label>
+						<label class="cl-sender" style="color: #769fff;">@($"{sender.Replace( "*DEAD* ", "" )}:")</label>
+					}
+					else if ( !string.IsNullOrEmpty( sender ) )
+					{
+						<label class="cl-sender" style="color: @msg.Color.Hex;">@($"{sender}:")</label>
+					}
+					@{
+						bool systemColored = string.IsNullOrEmpty( sender ) && !isDead;
+						var segments = SplitTextWithUrls( text );
+					}
+					@for ( int si = 0; si < segments.Count; si++ )
+					{
+						var seg = segments[si];
+						if ( seg.IsUrl )
+						{
+							string linkUrl = seg.Text;
+							<label class="cl-link" onclick=@(() => OpenChatUrl( linkUrl ))>@linkUrl</label>
+						}
+						else if ( systemColored )
+						{
+							<label class="cl-text" style="color: @msg.Color.Hex;">@seg.Text</label>
+						}
+						else
+						{
+							<label class="cl-text @(isDead ? "dead-txt" : "")">@seg.Text</label>
+						}
+					}
+				</div>
+			}
+		</div>
+
+		@if ( open )
+		{
+			<div class="chat-input-wrap">
+				<TextEntry @ref="_entry" Value:bind=@_draft Placeholder=@placeholder onsubmit=@OnSubmit />
+			</div>
+		}
+	</div>
+	@if ( open )
+	{
+		<div class="chat-hints">
+			<label class="ch-left">Hold left ALT + ENTER to whisper · Up/Down: history</label>
+			@if ( otrub )
+			{
+				<label class="ch-right">Your messages are currently not visible to anyone.</label>
+			}
+		</div>
+	}
+</root>

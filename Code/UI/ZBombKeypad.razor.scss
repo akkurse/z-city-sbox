@@ -1,0 +1,106 @@
+@import "ZTheme.scss";
+
+ZBombKeypad {
+	position: absolute;
+	top: 0; left: 0; right: 0; bottom: 0;
+	justify-content: center;
+	align-items: center;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.12s ease-out;
+	font-family: $font-mono;
+	color: $text-main;
+	z-index: 270;
+
+	&.open {
+		opacity: 1;
+		pointer-events: all;
+		background-color: rgba(0, 0, 0, 0.58);
+	}
+
+	.kp-card {
+		width: 310px;
+		padding: 18px;
+		flex-direction: column;
+		align-items: center;
+		gap: 9px;
+		background-color: #121417;
+		border: 2px solid $zframe-border;
+		&.err { border-color: #ff2222; background-color: #241010; }
+	}
+	.kp-head {
+		width: 100%;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+	}
+	.kp-led {
+		width: 10px; height: 10px; border-radius: 50%;
+		background-color: #2a2d33; border: 1px solid #000;
+		&.armed { background-color: #551010; }
+		&.on { background-color: #ff2222; box-shadow: 0 0 10px rgba(255, 24, 24, 0.95); }
+	}
+	.kp-title { font-size: 13px; font-weight: 800; letter-spacing: 1.5px; color: $text-main; }
+	.kp-timer { font-size: 26px; font-weight: 800; color: $crimson-bright; }
+	.kp-sub { font-size: 11px; color: $text-dim; font-family: $font-main; text-align: center; }
+
+	.kp-mask-row {
+		flex-direction: row;
+		justify-content: center;
+		gap: 5px;
+		.km-slot {
+			width: 28px; height: 28px;
+			text-align: center;
+			padding-top: 4px;
+			font-size: 15px; font-weight: 800;
+			background-color: rgba(0, 0, 0, 0.45);
+			border: 1px solid rgba(255, 255, 255, 0.14);
+			color: $text-muted;
+			&.known { border-color: $good; color: #56f07a; background-color: rgba(20, 62, 32, 0.55); }
+		}
+	}
+
+	.kp-screen {
+		width: 100%;
+		padding: 10px 8px;
+		text-align: center;
+		font-size: 24px;
+		font-weight: 800;
+		letter-spacing: 6px;
+		background-color: #08120a;
+		border: 1px solid #2b6e3c;
+		color: #56f07a;
+		&.err { background-color: #260a0a; border-color: #ef2e2e; color: #ff6666; }
+	}
+
+	/* #116 T4: Clean 3-column .kp-row flex layout (fixes width: 31% right-edge gap) */
+	.kp-pad {
+		width: 100%;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.kp-row {
+		width: 100%;
+		flex-direction: row;
+		gap: 6px;
+		.kp-key {
+			flex-grow: 1;
+			flex-basis: 0;
+			padding: 12px 0;
+			text-align: center;
+			font-size: 16px;
+			font-weight: 800;
+			background-color: $bg-card;
+			border: 1px solid $border-strong;
+			cursor: pointer;
+			&:hover { background-color: $bg-card-active; border-color: $crimson-bright; }
+			&.warn { color: $warn; font-size: 12px; padding-top: 15px; }
+			&.good { color: $good; font-size: 12px; padding-top: 15px; &.disabled { opacity: 0.4; cursor: default; } }
+		}
+	}
+	.kp-close {
+		margin-top: 4px; font-size: 11px; color: $text-muted; cursor: pointer;
+		&:hover { color: $text-main; }
+	}
+}

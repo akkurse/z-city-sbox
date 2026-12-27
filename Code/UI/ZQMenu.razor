@@ -1,0 +1,586 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	private static readonly string[] PostureNames =
+	[
+		"Regular Hold", "Hipfire", "Left Shoulder", "High Ready", "Low Ready",
+		"Point Shooting", "Cover (Over-Head)", "Gangsta (Pistol)", "One-Handed (Pistol)", "Somalian"
+	];
+
+	private static readonly string[] RandomGestures =
+	[
+		"wave", "salute", "halt", "group", "forward", "disagree", "becon", "point", "thumb_up"
+	];
+
+	public static string PickRandomGesture()
+		=> RandomGestures[Game.Random.Int( 0, RandomGestures.Length - 1 )];
+
+	private static readonly Color ColDimBase = Color.FromBytes( 18, 18, 22, 130 );
+
+	private ZRadialPiePanel _pie;
+	private string _submenu = "";
+	private int _attPage;
+	private bool _wasOpen;
+	private bool _prevQDown;
+	private bool _dismissedWhileHeld;
+	private Vector2 _openCursorPos;
+	private bool _cursorMoved;
+	private float _openAnim;
+	private float _alphaAnim;
+	private float _nextBipodCheckAt;
+	private bool _cachedCanRestBipod;
+	private List<ZQMenuOpt> _opts = new();
+
+	private static void PlayUiSnd( string mounted, string fallback, float vol, float pitch = 1f )
+		=> ZMath.PlayMountedUi( mounted, vol, pitch, fallback );
+
+	private static void PlayDeny()
+		=> ZMath.PlayMountedUi( "mount://gmod/sound/buttons/button10.wav.vsnd", 0.50f, 1f, ZSounds.UiDeny );
+
+	private bool CanShowBipodOption( ZPlayer p )
+	{
+		if ( !p.IsValid() ) return false;
+		if ( p.IsRestingBipod ) return true;
+		if ( Time.Now < _nextBipodCheckAt ) return _cachedCanRestBipod;
+		_nextBipodCheckAt = Time.Now + 0.15f;
+		var eye = p.GetEyeTransform();
+		var tr = Scene.Trace.Ray( eye.Position + eye.Forward * 18f, eye.Position + eye.Forward * 28f + Vector3.Down * 24f )
+			.IgnoreGameObjectHierarchy( p.GameObject )
+			.WithoutTags( "player", "ragdoll", "effect", "trigger", "pickup" )
+			.Run();
+		_cachedCanRestBipod = tr.Hit && tr.Normal.z > 0.7f;
+		return _cachedCanRestBipod;
+	}
+
+	private void OpenSub( string name, bool pin = false )
+	{
+		PlayUiSnd(
+			string.IsNullOrEmpty( name ) ? "mount://gmod/sound/shitty/tap_release.wav.vsnd" : "mount://gmod/sound/shitty/tap_depress.wav.vsnd",
+			ZSounds.UiPress,
+			0.38f );
+		_submenu = name;
+		_attPage = 0;
+		_pie?.ResetHoverState();
+		if ( pin && !string.IsNullOrEmpty( name ) )
+		{
+			ZPlayer.RadialSubmenuPinned = true;
+			ZPlayer.RadialMenuOpen = true;
+		}
+		if ( ZPlayer.Local.IsValid() )
+			_opts = BuildOptions( ZPlayer.Local );
+	}
+
+	private void CloseQMenu( bool suppressHeld )
+	{
+		if ( suppressHeld )
+			_dismissedWhileHeld = ZKeybinds.Down( "RadialMenu" ) || ZPlayer.DebugForceRadial;
+		_submenu = "";
+		_attPage = 0;
+		ZPlayer.RadialSubmenuPinned = false;
+		ZPlayer.DismissRadialMenu();
+		ZPlayer.SuppressMouseUntilRelease();
+	}
+
+	private static bool IsAttachmentCompatible( ZWeaponDef def, ZAttachmentDef att )
+	{
+		if ( def is null || att is null ) return true;
+		if ( !ZWeaponExactData.TryGet( def.Id, out var wex ) || wex?.AvailableAttachments is null ) return true;
+		if ( !wex.AvailableAttachments.TryGetValue( att.Slot, out var spec ) || spec is null ) return false;
+		if ( spec.ExplicitList is not null && spec.ExplicitList.Any( e => string.Equals( e.Id, att.Id, StringComparison.OrdinalIgnoreCase ) ) )
+			return true;
+		if ( spec.ExplicitByKey is not null && spec.ExplicitByKey.Values.Any( e => string.Equals( e.Id, att.Id, StringComparison.OrdinalIgnoreCase ) ) )
+			return true;
+		if ( spec.MountTypes is not null && !string.IsNullOrEmpty( att.MountType ) )
+			return spec.MountTypes.Any( m => string.Equals( m, att.MountType, StringComparison.OrdinalIgnoreCase ) );
+		return true;
+	}
+
+	protected override void OnTreeBuilt()
+	{
+		if ( _pie.IsValid() )
+		{
+			_pie.SliceClicked -= OnSliceClicked;
+			_pie.SliceClicked += OnSliceClicked;
+			_pie.OutsideClicked -= OnOutsideClicked;
+			_pie.OutsideClicked += OnOutsideClicked;
+			_pie.HoverChanged -= OnHoverChanged;
+			_pie.HoverChanged += OnHoverChanged;
+		}
+	}
+
+	private void OnHoverChanged( int sliceIdx, int ringIdx )
+	{
+		if ( !ZPlayer.RadialMenuOpen || _dismissedWhileHeld ) return;
+		PlayUiSnd( "mount://gmod/sound/shitty/tap-resonant.wav.vsnd", ZSounds.UiHover, 0.28f );
+	}
+
+	private void OnOutsideClicked( bool isRightClick )
+	{
+		if ( !ZPlayer.RadialMenuOpen ) return;
+		if ( isRightClick && _submenu.StartsWith( "atts_" ) )
+		{
+			OpenSub( "atts", pin: true );
+			ZPlayer.SuppressMouseUntilRelease();
+			return;
+		}
+		CloseQMenu( suppressHeld: true );
+	}
+
+	private void OnSliceClicked( int sliceIdx, int ringIdx, bool isRightClick )
+	{
+		if ( !ZPlayer.RadialMenuOpen || sliceIdx < 0 || sliceIdx >= _opts.Count ) return;
+		var opt = _opts[sliceIdx];
+
+		if ( isRightClick )
+		{
+			if ( opt.OnRightClick is not null )
+			{
+				PlayUiSnd( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", ZSounds.UiPress, 0.42f );
+				opt.OnRightClick();
+				ZPlayer.SuppressMouseUntilRelease();
+			}
+			else if ( _submenu.StartsWith( "atts_" ) )
+			{
+				OpenSub( "atts", pin: true );
+				ZPlayer.SuppressMouseUntilRelease();
+			}
+			else
+			{
+				CloseQMenu( suppressHeld: true );
+			}
+			return;
+		}
+
+		if ( opt.SubRings is { Length: > 0 } && ringIdx >= 0 && ringIdx < opt.SubRings.Length && opt.OnRingClick is not null )
+		{
+			PlayUiSnd( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", ZSounds.UiPress, 0.45f );
+			opt.OnRingClick( ringIdx );
+			CloseQMenu( suppressHeld: true );
+			return;
+		}
+
+		PlayUiSnd( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", ZSounds.UiPress, 0.45f );
+		opt.OnClick?.Invoke();
+		if ( opt.IsSubmenu || opt.StayOpenOnClick )
+		{
+			if ( opt.StayOpenOnClick )
+			{
+				ZPlayer.RadialSubmenuPinned = true;
+				ZPlayer.RadialMenuOpen = true;
+			}
+			ZPlayer.SuppressMouseUntilRelease();
+		}
+		else
+		{
+			CloseQMenu( suppressHeld: true );
+		}
+	}
+
+	protected override void OnDestroy()
+	{
+		if ( _pie.IsValid() )
+		{
+			_pie.SliceClicked -= OnSliceClicked;
+			_pie.OutsideClicked -= OnOutsideClicked;
+			_pie.HoverChanged -= OnHoverChanged;
+		}
+		_submenu = "";
+		_attPage = 0;
+		_dismissedWhileHeld = false;
+		_prevQDown = false;
+		_openAnim = 0f;
+		_alphaAnim = 0f;
+		ZPlayer.RadialSubmenuPinned = false;
+		ZPlayer.RadialMenuOpen = false;
+	}
+
+	protected override void OnUpdate()
+	{
+		bool qNowDown = ZKeybinds.Down( "RadialMenu" ) || ZPlayer.DebugForceRadial;
+		bool qPressed = !_prevQDown && qNowDown;
+		bool qReleased = _prevQDown && !qNowDown;
+
+		if ( _dismissedWhileHeld && !qNowDown )
+			_dismissedWhileHeld = false;
+
+		var p = ZPlayer.Local;
+		bool canOpen = p.IsValid() && p.Organism.IsValid() && p.Organism.Alive && !p.Organism.Otrub;
+		if ( !canOpen )
+		{
+			ZPlayer.RadialSubmenuPinned = false;
+			if ( ZPlayer.RadialMenuOpen )
+				ZPlayer.RadialMenuOpen = false;
+		}
+
+		if ( qPressed && ZPlayer.RadialSubmenuPinned && canOpen )
+		{
+			_submenu = "";
+			_attPage = 0;
+			ZPlayer.RadialSubmenuPinned = false;
+			_pie?.ResetHoverState();
+			_openCursorPos = Mouse.Position;
+			_cursorMoved = false;
+			ZPlayer.RadialMenuOpen = true;
+		}
+
+		bool open = (ZPlayer.RadialMenuOpen || ZPlayer.RadialSubmenuPinned) && canOpen && !_dismissedWhileHeld;
+
+		if ( qReleased && _wasOpen && !ZPlayer.RadialSubmenuPinned && !_dismissedWhileHeld && !Input.EscapePressed && canOpen )
+		{
+			bool pinnedFromRelease = false;
+			if ( _pie.IsValid() && _pie.HoverIndex >= 0 && _pie.HoverIndex < _opts.Count )
+			{
+				var sel = _opts[_pie.HoverIndex];
+				if ( sel.IsSubmenu && sel.OnClick is not null )
+				{
+					PlayUiSnd( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", ZSounds.UiPress, 0.45f );
+					sel.OnClick();
+					pinnedFromRelease = ZPlayer.RadialSubmenuPinned;
+				}
+				else if ( sel.StayOpenOnClick && sel.OnClick is not null )
+				{
+					PlayUiSnd( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", ZSounds.UiPress, 0.45f );
+					sel.OnClick();
+					ZPlayer.RadialSubmenuPinned = true;
+					ZPlayer.RadialMenuOpen = true;
+					pinnedFromRelease = true;
+				}
+				else if ( sel.SubRings is { Length: > 0 } && _pie.HoverRingIndex >= 0 && sel.OnRingClick is not null )
+				{
+					PlayUiSnd( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", ZSounds.UiPress, 0.45f );
+					sel.OnRingClick( _pie.HoverRingIndex );
+					CloseQMenu( suppressHeld: false );
+				}
+				else if ( sel.OnClick is not null )
+				{
+					PlayUiSnd( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", ZSounds.UiPress, 0.45f );
+					sel.OnClick();
+					CloseQMenu( suppressHeld: false );
+				}
+			}
+			else
+			{
+				PlayUiSnd( "mount://gmod/sound/shitty/tap_release.wav.vsnd", ZSounds.UiPress, 0.35f, 0.88f );
+				CloseQMenu( suppressHeld: false );
+			}
+			open = pinnedFromRelease;
+		}
+
+		_prevQDown = qNowDown;
+
+		if ( !open && !_wasOpen && _alphaAnim <= 0.005f )
+			return;
+
+		float dt = Math.Clamp( Time.Delta, 0.001f, 0.05f );
+
+		if ( open && !_wasOpen )
+		{
+			_submenu = "";
+			_attPage = 0;
+			_openCursorPos = Mouse.Position;
+			_cursorMoved = false;
+			_nextBipodCheckAt = 0f;
+			_pie?.ResetHoverState();
+			_opts = BuildOptions( p );
+			PlayUiSnd( "mount://gmod/sound/shitty/tap_release.wav.vsnd", ZSounds.UiHover, 0.25f );
+		}
+
+		if ( !open && _wasOpen )
+			_pie?.ResetHoverState();
+
+		if ( open != _wasOpen )
+			SetClass( "open", open );
+		_wasOpen = open;
+
+		if ( open )
+		{
+			_openAnim = MathF.Min( 1f, _openAnim + dt * 5.2f );
+			_alphaAnim = MathF.Min( 1f, _alphaAnim + dt * 8.5f );
+			_opts = BuildOptions( p );
+
+			float uiScale = _pie.IsValid() && _pie.ScaleToScreen > 0.05f ? _pie.ScaleToScreen : 1f;
+			if ( !_cursorMoved && (Mouse.Position - _openCursorPos).Length > 6f * uiScale )
+				_cursorMoved = true;
+		}
+		else
+		{
+			_openAnim = MathF.Max( 0f, _openAnim - dt * 7.5f );
+			_alphaAnim = MathF.Max( 0f, _alphaAnim - dt * 10.5f );
+			if ( _alphaAnim <= 0.01f )
+			{
+				_submenu = "";
+				_attPage = 0;
+			}
+		}
+
+		if ( _pie.IsValid() )
+		{
+			var pd = p.IsValid() && p.PlayerData.IsValid() ? p.PlayerData : null;
+			var org = p.IsValid() && p.Organism.IsValid() ? p.Organism : null;
+			bool paining = org is not null && (org.Pain > 100f || org.BrainNorm > 0.2f);
+			bool isSub = _submenu != "";
+
+			_pie.Options = _opts;
+			_pie.IsSubmenu = isSub;
+			_pie.IsPaining = paining;
+			_pie.OpenAnim = _openAnim;
+			_pie.AlphaAnim = _alphaAnim;
+			_pie.PlayerName = p.IsValid() ? p.RpName : "";
+			_pie.PlayerColor = pd?.NameColor ?? Color.White;
+			_pie.RoleTitle = p.IsValid() ? ZMath.RoleTitle( p.Role ) : "";
+			_pie.RoleColor = p.IsValid() ? ZMath.RoleColor( p.Role ) : Color.White;
+			if ( open )
+				_pie.UpdateSelection( _cursorMoved, dt );
+			_pie.RequestRepaint();
+		}
+	}
+
+	private List<ZQMenuOpt> BuildOptions( ZPlayer p )
+	{
+		var list = new List<ZQMenuOpt>();
+		var org = p.Organism.IsValid() ? p.Organism : null;
+		var pd = p.PlayerData.IsValid() ? p.PlayerData : null;
+		var inv = p.Inventory.IsValid() ? p.Inventory : null;
+		var fake = p.Fake.IsValid() ? p.Fake : null;
+		var armor = p.Armor.IsValid() ? p.Armor : null;
+		var wep = p.Weapons.IsValid() ? p.Weapons : null;
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var def = inv?.ActiveDef;
+		var item = inv?.ActiveItem;
+		bool faked = fake?.IsFaked ?? false;
+
+		if ( org is not null && (org.Pain > 100f || org.BrainNorm > 0.2f) )
+		{
+			string[] panic = [ "Aghh...!", "Help me...", "It hurts...", "Can't think..." ];
+			int idx = Math.Abs( (int)MathF.Round( Time.Now / 5f ) ) % panic.Length;
+			list.Add( new( panic[idx], () => p.RequestPlayPhraseRpc() ) );
+			return list;
+		}
+
+		if ( _submenu == "" )
+		{
+			// Exact GitHub Z-City SortedPairs("radialOptions") ASCII hook order (clockwise from 12 o'clock):
+
+			// "4" - sh_phrases.lua
+			if ( p.PlayerClass != ZPlayerClassId.Gordon )
+			{
+				string phraseLbl = org is not null && org.Pain > 60f
+					? (org.Pain <= 100f ? "Yell in pain" : "Moan in pain")
+					: p.PlayerClass == ZPlayerClassId.Furry ? "Meow"
+					: p.PlayerClass == ZPlayerClassId.Slugcat ? "Wawa"
+					: "Do Phrase";
+				list.Add( new( phraseLbl, () => p.RequestPlayPhraseRpc() ) );
+			}
+
+			// "7" - cl_hud.lua
+			if ( !faked )
+				list.Add( new( "Do Gesture\nRMB - Menu", () => p.RequestDoGestureRpc( PickRandomGesture() ), IsSubmenu: false, OnRightClick: () => OpenSub( "gestures", pin: true ) ) );
+
+			// "77" - cl_hud.lua
+			if ( def?.Id != "weapon_hands_sh" )
+				list.Add( new( "Drop Weapon", () => p.RequestDropRpc() ) );
+
+			// "9NVG" - sh_equiprender.lua
+			if ( armor?.HasNvg == true )
+				list.Add( new( armor.NvgActive ? "Disable NVG" : "Enable NVG", () => p.RequestToggleNvgOrRadioRpc() ) );
+
+			// "CommanderSupplyMenu" - cl_defense_commander.lua
+			if ( gm?.ModeId == ZGameModeId.Defense && pd?.Role == ZRole.Commander )
+				list.Add( new( $"Order Supplies\n({gm.CommanderPoints} pts)", () => OpenSub( "supply", pin: true ), IsSubmenu: true ) );
+
+			// "DislocatedJaw" - organism/tier_1/cl_main.lua
+			if ( org is { Pain: <= 60f, JawDislocation: true } )
+				list.Add( new( "Fix dislocation\n(jaw)", () => p.RequestFixDislocationRpc( (int)ZDislocationPart.Jaw ) ) );
+
+			// "DislocatedJoint" - organism/tier_1/cl_main.lua
+			if ( org is { Pain: <= 60f } && (org.LLegDislocation || org.RLegDislocation) )
+				list.Add( new( "Fix dislocation\n(leg)", () => p.RequestFixDislocationRpc( (int)ZDislocationPart.Leg ) ) );
+
+			// "DislocatedJoint2" - organism/tier_1/cl_main.lua
+			if ( org is { Pain: <= 60f } && (org.LArmDislocation || org.RArmDislocation) )
+				list.Add( new( "Fix dislocation\n(arm)", () => p.RequestFixDislocationRpc( (int)ZDislocationPart.Arm ) ) );
+
+			// "EngineerCraft" - cl_professions_abilities.lua
+			if ( pd?.Profession == ZProfession.Engineer )
+			{
+				list.Add( new( "Create pipe bomb", () => p.RequestEngineerCraftRpc( 0 ) ) );
+				list.Add( new( "Create molotov", () => p.RequestEngineerCraftRpc( 1 ) ) );
+			}
+
+			// "PlaceBipod" - homigrad_base/cl_init.lua
+			if ( def?.IsFirearm == true && org is { Pain: <= 50f } && !(org.LArmAmputated && org.RArmAmputated) && CanShowBipodOption( p ) )
+				list.Add( new( p.IsRestingBipod ? "Pickup bipod" : "Place bipod", () => p.RequestToggleBipodRpc() ) );
+
+			// "equipment" - sh_equiprender.lua
+			if ( ZInventoryMenu.HasEquipment( p ) )
+				list.Add( new( "Drop Equipment", ZInventoryMenu.OpenEquipment ) );
+
+			// "hg-ammomenu" - sh_ammostuff.lua
+			if ( inv?.Ammo.Count > 0 )
+				list.Add( new( "Drop Ammo", ZInventoryMenu.OpenAmmo ) );
+
+			// "weapon_manipulations" - homigrad_base/sh_options.lua
+			if ( def?.IsFirearm == true )
+				list.Add( new( "Weapon Menu", () => OpenSub( "weapon", pin: true ), IsSubmenu: true ) );
+		}
+		else if ( _submenu == "weapon" )
+		{
+			bool canMountAtts = ZGameManager.IsAdminUiAllowed() && (gm?.ModeId == ZGameModeId.Sandbox || Networking.IsHost);
+			bool hasAnyMountedAtt = item is not null && (item.HasOptic || !string.IsNullOrEmpty( item.OpticId )
+				|| item.Suppressed || !string.IsNullOrEmpty( item.BarrelId )
+				|| item.HasGrip || !string.IsNullOrEmpty( item.GripId )
+				|| item.HasLaser || !string.IsNullOrEmpty( item.LaserId ));
+
+			list.Add( new( "Change Posture\nRMB - Menu", () => p.RequestChangePostureRpc( -1 ), IsSubmenu: false, OnRightClick: () => OpenSub( "posture", pin: true ), StayOpenOnClick: true ) );
+			list.Add( new( "Reset Posture", () => p.RequestChangePostureRpc( 0 ) ) );
+
+			if ( canMountAtts )
+				list.Add( new( "Attachments Menu", () => OpenSub( "atts", pin: true ), IsSubmenu: true ) );
+			else if ( hasAnyMountedAtt )
+				list.Add( new( "Detach Atts", () => OpenSub( "atts", pin: true ), IsSubmenu: true ) );
+
+			bool isRevolver = def is not null && def.IsRevolver && def.Id != "weapon_osapb";
+			if ( isRevolver && item is not null )
+			{
+				list.Add( new( "Roll Drum", () => p.RequestRollRevolverDrumRpc() ) );
+				int effRevClip = ZInventory.GetEffectiveClipSize( item, def );
+				int drumLen = Math.Clamp( effRevClip > 0 ? effRevClip : 6, 1, 6 );
+				var ringLabels = new string[drumLen];
+				for ( int s = 0; s < drumLen; s++ )
+				{
+					int state = (item.Drum is not null && s < item.Drum.Length) ? item.Drum[s] : (s < item.Clip ? 1 : 0);
+					ringLabels[s] = item.DrumRolled
+						? $"Slot №{s + 1} (?)"
+						: state == 1 ? $"Slot №{s + 1} ●" : state == -1 ? $"Slot №{s + 1} ○" : $"Slot №{s + 1} +";
+				}
+				list.Add( new( "Load one bullet", null, IsSubmenu: false, SubRings: ringLabels, OnRingClick: idx => wep?.RequestToggleRevolverSlotRpc( idx ) ) );
+			}
+
+			list.Add( new( "Inspect", () => p.RequestInspectRpc() ) );
+
+			if ( item is not null && (item.Clip > 0 || item.Chambered) )
+				list.Add( new( "Unload", () => p.RequestUnloadRpc() ) );
+
+			if ( item is not null && (item.HasLaser || !string.IsNullOrEmpty( item.LaserId )) )
+				list.Add( new( "Toggle Laser", () => p.RequestToggleAttachmentRpc( 2 ) ) );
+		}
+		else if ( _submenu == "posture" )
+		{
+			bool isPistol = def is { Category: ZWeaponCategory.Pistol or ZWeaponCategory.Revolver } || !(def?.TwoHanded ?? true);
+			for ( int pi = 0; pi < PostureNames.Length; pi++ )
+			{
+				if ( !isPistol && (pi == 7 || pi == 8) ) continue;
+				int postureIdx = pi;
+				bool act = p.WeaponPosture == postureIdx;
+				list.Add( new( act ? $"{PostureNames[pi]} ✓" : PostureNames[pi], () => p.RequestChangePostureRpc( postureIdx ) ) );
+			}
+		}
+		else if ( _submenu == "atts" )
+		{
+			bool canMountAtts = ZGameManager.IsAdminUiAllowed() && (gm?.ModeId == ZGameModeId.Sandbox || Networking.IsHost);
+			if ( canMountAtts )
+			{
+				list.Add( new( "Red Dots / Holos", () => OpenSub( "atts_holo", pin: true ), IsSubmenu: true ) );
+				list.Add( new( "Scopes / Optics", () => OpenSub( "atts_scope", pin: true ), IsSubmenu: true ) );
+				list.Add( new( "Iron Sights", () => OpenSub( "atts_iron", pin: true ), IsSubmenu: true ) );
+				list.Add( new( "Suppressors", () => OpenSub( "atts_barrel", pin: true ), IsSubmenu: true ) );
+				list.Add( new( "Foregrips", () => OpenSub( "atts_grip", pin: true ), IsSubmenu: true ) );
+				list.Add( new( "Lasers / Lights", () => OpenSub( "atts_laser", pin: true ), IsSubmenu: true ) );
+			}
+			else if ( item is not null )
+			{
+				if ( item.HasOptic || !string.IsNullOrEmpty( item.OpticId ) )
+					list.Add( new( "Detach Optic", () => p.RequestEquipAttachmentRpc( "clear_sight" ) ) );
+				if ( item.Suppressed || !string.IsNullOrEmpty( item.BarrelId ) )
+					list.Add( new( "Detach Suppressor", () => p.RequestEquipAttachmentRpc( "clear_barrel" ) ) );
+				if ( item.HasGrip || !string.IsNullOrEmpty( item.GripId ) )
+					list.Add( new( "Detach Foregrip", () => p.RequestEquipAttachmentRpc( "clear_grip" ) ) );
+				if ( item.HasLaser || !string.IsNullOrEmpty( item.LaserId ) )
+					list.Add( new( "Detach Laser", () => p.RequestEquipAttachmentRpc( "clear_laser" ) ) );
+			}
+			if ( item is not null && (item.HasLaser || !string.IsNullOrEmpty( item.LaserId )) )
+				list.Add( new( "Toggle Laser", () => p.RequestToggleAttachmentRpc( 2 ) ) );
+		}
+		else if ( _submenu is "atts_holo" or "atts_scope" or "atts_iron" or "atts_barrel" or "atts_grip" or "atts_laser" )
+		{
+			bool canMountAtts = ZGameManager.IsAdminUiAllowed() && (gm?.ModeId == ZGameModeId.Sandbox || Networking.IsHost);
+			string slot = _submenu switch
+			{
+				"atts_holo" or "atts_scope" or "atts_iron" => "sight",
+				"atts_barrel" => "barrel",
+				"atts_grip" => "grip",
+				_ => "underbarrel"
+			};
+			string clear = _submenu switch
+			{
+				"atts_holo" or "atts_scope" or "atts_iron" => "clear_sight",
+				"atts_barrel" => "clear_barrel",
+				"atts_grip" => "clear_grip",
+				_ => "clear_laser"
+			};
+			list.Add( new( "Remove", () => p.RequestEquipAttachmentRpc( clear ) ) );
+			if ( canMountAtts )
+			{
+				var allMatches = ZGModCatalog.Attachments.Values
+					.Where( a =>
+					{
+						if ( a.Slot != slot ) return false;
+						bool isIron = a.Id.StartsWith( "ironsight", StringComparison.OrdinalIgnoreCase );
+						if ( _submenu == "atts_iron" ) return isIron;
+						if ( _submenu == "atts_holo" ) return !a.IsScope && !isIron;
+						if ( _submenu == "atts_scope" ) return a.IsScope;
+						return true;
+					} )
+					.OrderByDescending( a => IsAttachmentCompatible( def, a ) )
+					.ThenBy( a => a.Name )
+					.ToList();
+				const int pageSize = 7;
+				int totalPages = Math.Max( 1, (allMatches.Count + pageSize - 1) / pageSize );
+				int page = Math.Clamp( _attPage, 0, totalPages - 1 );
+				foreach ( var kv in allMatches.Skip( page * pageSize ).Take( pageSize ) )
+				{
+					var id = kv.Id;
+					var ico = ZGModContent.ResolvePath( kv.Icon );
+					bool eq = item?.OpticId == id || item?.BarrelId == id || item?.GripId == id || item?.LaserId == id;
+					bool compat = IsAttachmentCompatible( def, kv );
+					string lbl = compat ? (eq ? $"{kv.Name} ✓" : kv.Name) : $"{kv.Name}\n[{kv.MountType ?? "N/A"}]";
+					list.Add( new( lbl, () => { if ( !compat ) { PlayDeny(); return; } p.RequestEquipAttachmentRpc( id ); }, IsSubmenu: !compat, BaseColor: compat ? (Color?)null : ColDimBase, IconPath: ico ) );
+				}
+				if ( totalPages > 1 )
+					list.Add( new( $"Page {page + 1}/{totalPages} ▶", () => { _attPage = (page + 1) % totalPages; _pie?.ResetHoverState(); }, IsSubmenu: true ) );
+			}
+		}
+		else if ( _submenu == "gestures" )
+		{
+			list.Add( new( "Wave", () => p.RequestDoGestureRpc( "wave" ) ) );
+			list.Add( new( "Salute", () => p.RequestDoGestureRpc( "salute" ) ) );
+			list.Add( new( "Halt", () => p.RequestDoGestureRpc( "halt" ) ) );
+			list.Add( new( "Group", () => p.RequestDoGestureRpc( "group" ) ) );
+			list.Add( new( "Forward", () => p.RequestDoGestureRpc( "forward" ) ) );
+			list.Add( new( "Disagree", () => p.RequestDoGestureRpc( "disagree" ) ) );
+			list.Add( new( "Becon", () => p.RequestDoGestureRpc( "becon" ) ) );
+			list.Add( new( "Point", () => p.RequestDoGestureRpc( "point" ) ) );
+			list.Add( new( "Thumb Up", () => p.RequestDoGestureRpc( "thumb_up" ) ) );
+		}
+		else if ( _submenu == "supply" )
+		{
+			int pts = gm?.CommanderPoints ?? 0;
+			list.Add( new( "Medkit Drop\n(75 pts)", () => gm?.RequestCommanderSupplyRpc( 0 ), BaseColor: pts >= 75 ? (Color?)null : ColDimBase ) );
+			list.Add( new( "Weapons/Ammo\n(100 pts)", () => gm?.RequestCommanderSupplyRpc( 1 ), BaseColor: pts >= 100 ? (Color?)null : ColDimBase ) );
+			list.Add( new( "Armor Drop\n(120 pts)", () => gm?.RequestCommanderSupplyRpc( 2 ), BaseColor: pts >= 120 ? (Color?)null : ColDimBase ) );
+			list.Add( new( "Reinforcements\n(350 pts)", () => gm?.RequestCommanderSupplyRpc( 3 ), BaseColor: pts >= 350 ? (Color?)null : ColDimBase ) );
+		}
+		return list;
+	}
+
+	protected override int BuildHash()
+	{
+		bool visible = ZPlayer.RadialMenuOpen || ZPlayer.RadialSubmenuPinned || _alphaAnim > 0.005f;
+		return visible ? 1 : 0;
+	}
+}
+
+<root>
+	<ZRadialPiePanel @ref="_pie" class="qmenu-canvas" />
+</root>

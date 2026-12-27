@@ -1,0 +1,57 @@
+{
+  "Title": "Z&CITY",
+  "Type": "game",
+  "Org": "akurse",
+  "OrgTitle": null,
+  "Ident": "z_city",
+  "Schema": 1,
+  "IncludeSourceFiles": true,
+  "Resources": "sounds/zcity/*.sound\nsounds/zcity/*.vsnd\nfonts/*\ndata/*\nui/*\nmaterials/zcity/*\nzanim/*\nshaders/*\nzcity_pack/*.vmdl\nzcity_pack/*.vmat\nzcity_pack/materials/decals/*.png\nzcity_pack/materials/entities/*.png\nzcity_pack/materials/mats_jack_gmod_sprites/*.png\nzcity_pack/materials/overlays/*.png\nzcity_pack/materials/pluv/*.png\nzcity_pack/materials/pwb/sprites/*.png\nzcity_pack/materials/pwb2/vgui/*.png\nzcity_pack/materials/scrappers/*.png\nzcity_pack/materials/sprites/*.png\nzcity_pack/materials/thieves/*.png\nzcity_pack/materials/vgui/*.png\nzcity_pack/materials/zcity/holo/*.png\nzcity_pack/materials/zcity/hud/*.png\nzcity_pack/materials/zcity/neurotrauma/*.png\nzcity_pack/sound/*.vsnd\n!zcity_pack/*.dmx",
+  "PublishUsedAssetsOnly": true,
+  "PackageReferences": [],
+  "EditorReferences": null,
+  "Mounts": [
+    "gmod",
+    "hl2",
+    "css"
+  ],
+  "IsStandaloneOnly": false,
+  "AI": {
+    "EnableMcpCommunication": true
+  },
+  "Metadata": {
+    "MaxPlayers": 64,
+    "MinPlayers": 1,
+    "RecommendedMinPlayers": 2,
+    "RecommendedMaxPlayers": 32,
+    "Coop": true,
+    "Versus": true,
+    "LaunchMode": "default",
+    "TickRate": 50,
+    "GameNetworkType": "Multiplayer",
+    "MapSelect": "Unrestricted",
+    "MapList": [],
+    "MapSettings": {
+      "UseCreateGameModal": true,
+      "NeedsMap": true,
+      "ShowChangeMap": true,
+      "DefaultMap": "3819060209",
+      "MapTarget": "*"
+    },
+    "ControlModes": {
+      "Keyboard": true,
+      "VR": false,
+      "Gamepad": true
+    },
+    "RankType": "None",
+    "PerMapRanking": false,
+    "LeaderboardType": "None",
+    "CsProjName": "",
+    "StartupScene": "scenes/map_startup.scene",
+    "MapStartupScene": "",
+    "SystemScene": "scenes/system.scene",
+    "Summary": "Full s&box port of Z-City: deep anatomical organism & medical simulation, conscious ragdoll (fake), physical ballistics & free-aim weapons, armor, loot, and classic Z-City/Homigrad gamemodes.",
+    "WorkshopId": 3858329640,
+    "WorkshopTags": []
+  }
+}

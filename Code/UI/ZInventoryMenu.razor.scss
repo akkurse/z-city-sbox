@@ -1,0 +1,182 @@
+@import "ZTheme.scss";
+
+ZInventoryMenu {
+	position: absolute;
+	top: 0; left: 0; right: 0; bottom: 0;
+	justify-content: center;
+	align-items: center;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.14s ease-out;
+	font-family: $font-main;
+	color: $text-main;
+	z-index: 230;
+
+	&.open {
+		opacity: 1;
+		pointer-events: all;
+		background-color: rgba(4, 5, 7, 0.58);
+		.inv-shell { transform: scale(1); }
+	}
+
+	.inv-shell {
+		width: 580px;
+		height: 690px;
+		max-width: 96%;
+		max-height: 94%;
+		flex-direction: column;
+		background: $zframe-wash;
+		border: 1.5px solid $zframe-border;
+		border-top: 3px solid $crimson-bright;
+		backdrop-filter: blur(14px);
+		transform: scale(0.97);
+		transition: transform 0.14s ease-out;
+	}
+
+	.inv-topbar {
+		flex-direction: row;
+		justify-content: space-between;
+		align-items: center;
+		padding: 12px 18px;
+		background-color: rgba(140, 16, 16, 0.12);
+		border-bottom: 1px solid $border-subtle;
+		flex-shrink: 0;
+		.tb-left { flex-direction: row; align-items: baseline; gap: 12px; }
+		.tb-title { font-size: 16px; font-weight: 800; letter-spacing: 2.5px; color: $text-main; }
+		.tb-name { font-size: 12px; color: $crimson-bright; font-weight: 700; }
+		.tb-right { flex-direction: row; align-items: center; gap: 14px; }
+		.tb-wt { font-family: $font-mono; font-size: 12px; color: $text-dim; }
+		.tb-close {
+			padding: 4px 10px; font-size: 11px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
+			background-color: $bg-card; border: 1px solid $border-strong; cursor: pointer;
+			&:hover { background-color: $crimson; border-color: $crimson-bright; }
+		}
+	}
+
+	.inv-cols {
+		flex-grow: 1;
+		min-height: 0;
+		flex-direction: row;
+		overflow: hidden;
+	}
+
+	.col {
+		flex-direction: column;
+		min-height: 0;
+		padding: 14px 16px;
+		border-right: 1px solid $border-subtle;
+		overflow: hidden;
+	}
+	.col-gear { flex-grow: 1; min-height: 0; border-right: none; }
+
+	.sec-title {
+		font-size: 11px;
+		font-weight: 800;
+		letter-spacing: 1.8px;
+		color: $text-muted;
+		padding-bottom: 4px;
+		margin-bottom: 8px;
+		border-bottom: 1px solid $border-subtle;
+		flex-shrink: 0;
+		&.mt { margin-top: 10px; }
+		&.crimson { color: $crimson-bright; border-bottom-color: $border-crimson; }
+	}
+
+	.v-bar {
+		width: 100%; height: 6px; background-color: rgba(255, 255, 255, 0.08); margin-bottom: 4px;
+		&.thin { height: 4px; margin-bottom: 0; }
+		.v-fill {
+			height: 100%;
+			&.red { background-color: $crimson-bright; }
+			&.blue { background-color: $info; }
+			&.green { background-color: $good; }
+			&.amber { background-color: $warn; }
+		}
+	}
+
+	.row-ico {
+		width: 34px; height: 24px;
+		background-color: rgba(255, 255, 255, 0.05);
+		background-size: contain; background-position: center; background-repeat: no-repeat;
+		border: 1px solid rgba(255, 255, 255, 0.06);
+		flex-shrink: 0;
+		justify-content: center; align-items: center;
+		&.wep { width: 46px; height: 28px; }
+		.ico-tag { font-size: 9px; font-family: $font-mono; font-weight: 800; color: $text-muted; }
+	}
+
+	.armor-list {
+		flex-direction: column; gap: 3px; flex-shrink: 0;
+		.armor-row {
+			flex-direction: row; align-items: center; gap: 8px;
+			padding: 4px 8px; background-color: $bg-card; border: 1px solid $border-subtle; flex-shrink: 0;
+			&:hover { border-color: $border-strong; }
+			.ar-slot { width: 66px; font-size: 10px; font-weight: 800; color: $text-muted; letter-spacing: 0.8px; flex-shrink: 0; }
+			.ar-mid { flex-grow: 1; flex-direction: column; gap: 2px; overflow: hidden; }
+			.ar-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+			.ar-dur { width: 34px; font-family: $font-mono; font-size: 11px; color: $text-dim; text-align: right; flex-shrink: 0; }
+		}
+	}
+	.ar-empty { font-size: 11px; color: $text-muted; }
+
+	.virt-strip {
+		margin-top: 6px;
+		flex-direction: row; flex-wrap: wrap; gap: 5px; flex-shrink: 0;
+		.virt-tag {
+			font-size: 9px; font-family: $font-mono; font-weight: 800; letter-spacing: 0.8px;
+			padding: 2px 6px; background-color: rgba(255, 255, 255, 0.06);
+			border: 1px solid $border-strong; color: $text-dim; cursor: pointer;
+			&:hover { background-color: $crimson; border-color: $crimson-bright; color: #fff; }
+			&.warn { border-color: $warn; color: #f8d483; &:hover { background-color: $crimson; border-color: $crimson-bright; color: #fff; } }
+		}
+	}
+
+	.scroll-list {
+		flex-direction: column; gap: 4px; flex-grow: 1; @include z-scroll;
+	}
+
+	.item-row {
+		flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;
+		padding: 6px 9px; background-color: $bg-card; border: 1px solid $border-subtle; flex-shrink: 0;
+		&:hover { border-color: $border-strong; }
+		&.active { border-left: 3px solid $crimson-bright; background-color: $bg-card-active; }
+		&.disabled { opacity: 0.45; .ir-info { cursor: default; } }
+		.ir-info { flex-grow: 1; flex-direction: column; cursor: pointer; overflow: hidden; }
+		.ir-name { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.ir-sub { font-size: 10px; color: $text-muted; font-family: $font-mono; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.ir-acts { flex-direction: row; gap: 4px; flex-shrink: 0; }
+	}
+
+	.ammo-hdr {
+		flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
+		.ammo-presets { flex-direction: row; align-items: center; gap: 3px; margin-top: 6px; }
+		.ap-lbl { font-size: 9px; font-family: $font-mono; color: $text-muted; margin-right: 2px; }
+		.ap-btn {
+			padding: 1px 5px; font-size: 9px; font-family: $font-mono; font-weight: 700;
+			background-color: $bg-card; border: 1px solid $border-subtle; color: $text-dim; cursor: pointer;
+			&:hover { border-color: $border-strong; color: $text-main; }
+			&.active { background-color: $bg-card-active; border-color: $crimson-bright; color: #fff; }
+		}
+	}
+
+	.ammo-chips {
+		flex-direction: row; flex-wrap: wrap; gap: 5px; max-height: 76px; flex-shrink: 0; @include z-scroll;
+		.ammo-chip {
+			flex-direction: row; gap: 6px; padding: 3px 8px; cursor: pointer;
+			background-color: $bg-card; border: 1px solid $border-subtle; font-size: 11px;
+			&:hover { background-color: $bg-card-hover; border-color: $crimson-bright; }
+			.ac-k { color: $text-dim; }
+			.ac-v { font-family: $font-mono; font-weight: 700; color: $warn; }
+		}
+	}
+
+	.btn {
+		padding: 4px 10px; font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+		background-color: rgba(255, 255, 255, 0.08); border: 1px solid $border-strong;
+		&:hover { background-color: rgba(255, 255, 255, 0.18); }
+		&.sm { padding: 2px 7px; font-size: 10px; }
+		&.good { border-color: $good; color: #8ce8a8; &:hover { background-color: rgba(63, 178, 98, 0.45); } }
+		&.warn { border-color: $warn; color: #f8d483; &:hover { background-color: rgba(223, 160, 40, 0.45); } }
+		&.danger { border-color: $crimson; color: #ff9c9c; &:hover { background-color: $crimson; color: #fff; } }
+	}
+}

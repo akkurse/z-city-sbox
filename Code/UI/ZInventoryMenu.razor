@@ -1,0 +1,297 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	private static readonly string[] PouchOutSfx =
+	[
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out1.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out2.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out3.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out4.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out5.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out6.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_out7.ogg.vsnd"
+	];
+
+	private static readonly string[] PouchInSfx =
+	[
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in1.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in2.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in3.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in4.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in5.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in6.ogg.vsnd",
+		"mount://gmod/sound/arc9_eft_shared/generic_mag_pouch_in7.ogg.vsnd"
+	];
+
+	private float _lastHoverSfxAt;
+	private bool _wasOpen;
+	private int _ammoDropPreset = 15; // 1, 5, 15, 30, -1 (Half), -2 (All)
+	private static readonly ZArmorSlot[] AllArmorSlots = Enum.GetValues<ZArmorSlot>();
+	private readonly List<string> _sortedAmmoKeys = new();
+
+	protected override void OnStart()
+	{
+		// Safety guard so standalone ZLootMenu mounts even before system.scene_c is recompiled
+		if ( !Application.IsDedicatedServer && GameObject.IsValid() && !GetComponent<ZLootMenu>().IsValid() )
+			GameObject.AddComponent<ZLootMenu>();
+	}
+
+	public static bool HasEquipment( ZPlayer player )
+	{
+		if ( !player.IsValid() ) return false;
+		var inv = player.Inventory;
+		return (inv.IsValid() && (inv.HasFlashlight || inv.HasSling || inv.HasBrassKnuckles))
+			|| (player.Armor.IsValid() && player.Armor.GetEquipped().Any( a => !a.Def.NoDrop && !a.Def.IsInbuilt ));
+	}
+
+	private static void OpenSelfInventory()
+	{
+		var p = ZPlayer.Local;
+		if ( !p.IsValid() || p.Organism is not { Alive: true, Otrub: false } ) return;
+		ZPlayer.DismissRadialMenu();
+		ZPlayer.InventoryMenuOpen = true;
+	}
+
+	[ConCmd( "hg_get_equipment" )]
+	public static void OpenEquipment() => OpenSelfInventory();
+
+	[ConCmd( "hg_ammomenu" )]
+	public static void OpenAmmo() => OpenSelfInventory();
+
+	private static void PlayPouchOut( float vol = 0.35f )
+		=> ZMath.PlayMountedUi( Game.Random.FromArray( PouchOutSfx ), vol, Game.Random.Float( 0.94f, 1.06f ), ZSounds.UiHover );
+
+	private static void PlayPouchIn( float vol = 0.45f )
+		=> ZMath.PlayMountedUi( Game.Random.FromArray( PouchInSfx ), vol, Game.Random.Float( 0.94f, 1.06f ), ZSounds.UiPress );
+
+	private void HoverRow()
+	{
+		if ( Time.Now - _lastHoverSfxAt < 0.12f ) return;
+		_lastHoverSfxAt = Time.Now;
+		PlayPouchOut( 0.25f );
+	}
+
+	private static string BarPct( float val, float max )
+		=> $"{Math.Clamp( val / Math.Max( max, 0.001f ) * 100f, 0f, 100f ).ToString( "F0", System.Globalization.CultureInfo.InvariantCulture )}%";
+
+	private static string ItemSubLabel( ZWeaponItem it, ZWeaponDef d )
+	{
+		if ( d.IsFirearm )
+		{
+			string atts = "";
+			if ( it.Suppressed ) atts += "SUP ";
+			if ( (!string.IsNullOrEmpty( it.OpticId ) && !it.OpticId.StartsWith( "ironsight", StringComparison.OrdinalIgnoreCase )) || it.HasOptic ) atts += "OPT ";
+			if ( it.HasGrip ) atts += "GRIP ";
+			if ( it.HasLaser || !string.IsNullOrEmpty( it.LaserId ) ) atts += "LSR ";
+			int effCap = Math.Max( 1, ZInventory.GetEffectiveClipSize( it, d ) );
+			string mag = $"{it.Clip}/{effCap}{(it.Chambered ? "+1" : "")}";
+			return $"{d.AmmoType} · {mag} · {atts}{it.FireMode}";
+		}
+		if ( d.Id == "weapon_medkit_sh" )
+		{
+			float activeVal = it.MedMode switch { 0 => it.MedPool, 1 => it.MedSub1, 2 => it.MedSub2, 3 => it.MedSub3, _ => it.MedSub4 };
+			return $"Medicine · {ZOrganism.MedkitModeName( it.MedMode )} ({activeVal:F0})";
+		}
+		if ( d.Id == "weapon_bloodbag" ) return $"Medicine · {ZMath.BloodTypeName( it.BloodBagType )} {(it.MedMode == 0 ? "GIVE" : "DRAW")} ({it.MedPool * 100f:F0}%)";
+		if ( d.Category is ZWeaponCategory.Medicine or ZWeaponCategory.Consumable && it.MedPool > 0f )
+			return $"{d.Category} · Uses: {it.MedPool:F0}";
+		return d.Category.ToString();
+	}
+
+	private void Close()
+	{
+		if ( ZPlayer.InventoryMenuOpen )
+			ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_release.wav.vsnd", 0.38f, 0.9f, ZSounds.UiPress );
+		ZPlayer.InventoryMenuOpen = false;
+	}
+
+	protected override void OnDestroy()
+	{
+		ZPlayer.InventoryMenuOpen = false;
+	}
+
+	protected override void OnUpdate()
+	{
+		if ( !ZPlayer.InventoryMenuOpen && !_wasOpen )
+			return;
+
+		var p = ZPlayer.Local;
+		bool canOpen = p.IsValid() && p.Organism.IsValid() && p.Organism.Alive && !p.Organism.Otrub;
+		if ( ZPlayer.InventoryMenuOpen && !canOpen )
+			ZPlayer.InventoryMenuOpen = false;
+
+		bool open = ZPlayer.InventoryMenuOpen && canOpen;
+		if ( open && !_wasOpen )
+			PlayPouchOut( 0.30f );
+
+		if ( open != _wasOpen )
+			SetClass( "open", open );
+		_wasOpen = open;
+	}
+
+	protected override int BuildHash()
+	{
+		var p = ZPlayer.Local;
+		bool open = ZPlayer.InventoryMenuOpen && p.IsValid() && p.Organism.IsValid() && p.Organism.Alive && !p.Organism.Otrub;
+		if ( !open ) return 0;
+		var org = p.Organism;
+		return HashCode.Combine(
+			true,
+			p.Inventory.IsValid() ? p.Inventory.Revision : 0,
+			p.Armor.IsValid() ? p.Armor.ArmorRevision : 0,
+			HashCode.Combine( _ammoDropPreset, org.Handcuffed, org.MaskVomited, p.Fake?.IsFaked ?? false ),
+			HashCode.Combine( p.Inventory?.ActiveIndex ?? 0, p.Inventory?.HasFlashlight ?? false, p.Inventory?.HasSling ?? false, p.Inventory?.HasBrassKnuckles ?? false, p.RpName ?? "", p.Role )
+		);
+	}
+}
+
+<root>
+	@if ( ZPlayer.InventoryMenuOpen && ZPlayer.Local.IsValid() && ZPlayer.Local.Organism.IsValid() && ZPlayer.Local.Organism.Alive && !ZPlayer.Local.Organism.Otrub )
+	{
+		var p = ZPlayer.Local;
+		var org = p.Organism.IsValid() ? p.Organism : null;
+		var inv = p.Inventory.IsValid() ? p.Inventory : null;
+		var armor = p.Armor.IsValid() ? p.Armor : null;
+		inv?.EnsureClientSynced();
+
+		<div class="inv-shell">
+			<div class="inv-topbar">
+				<div class="tb-left">
+					<label class="tb-title">INVENTORY &amp; EQUIPMENT</label>
+					<label class="tb-name">@($"{p.RpName} · {ZMath.RoleTitle( p.Role )}")</label>
+				</div>
+				<div class="tb-right">
+					<label class="tb-wt">@($"WEIGHT: {p.GetTotalWeight():F1} kg")</label>
+					<label class="tb-close" onclick=@Close>CLOSE [I / ESC]</label>
+				</div>
+			</div>
+
+			<div class="inv-cols">
+				@* PERSONAL INVENTORY: ARMOR + VIRTUAL EQUIP + WEAPONS + AMMO *@
+				<div class="col col-gear">
+					<label class="sec-title">EQUIPMENT &amp; ARMOR</label>
+					<div class="armor-list">
+						@foreach ( ZArmorSlot slot in AllArmorSlots )
+						{
+							var s = slot;
+							var id = armor?.GetSlotId( s ) ?? "";
+							var def = ZArmorDatabase.Get( id );
+							float dur = armor?.GetSlotDur( s ) ?? 0f;
+							string aIco = def is not null ? ZGModContent.ResolveArmorIcon( id ) : null;
+							<div class="armor-row" onmouseover=@HoverRow>
+								<label class="ar-slot">@s.ToString().ToUpper()</label>
+								@if ( def is not null )
+								{
+									@if ( !string.IsNullOrEmpty( aIco ) )
+									{
+										<div class="row-ico" style="background-image: url('@aIco');"></div>
+									}
+									<div class="ar-mid">
+										<label class="ar-name">@($"{def.Name}{(s == ZArmorSlot.Face && (armor?.FaceVomited == true || org?.MaskVomited == true) ? " [VOMITED]" : "")}")</label>
+										<div class="v-bar thin"><div class="v-fill green" style="width: @BarPct( dur, def.DurabilityMax );"></div></div>
+									</div>
+									<label class="ar-dur">@($"{(int)Math.Clamp( dur / Math.Max( def.DurabilityMax, 1f ) * 100f, 0, 100 )}%")</label>
+									@if ( !def.NoDrop && !(org?.Handcuffed ?? false) ) { <label class="btn sm" onclick=@(() => { PlayPouchOut( 0.45f ); p.RequestDropArmorRpc( (int)s ); })>DROP</label> }
+								}
+								else
+								{
+									<label class="ar-empty">— Empty —</label>
+								}
+							</div>
+						}
+					</div>
+
+					@if ( inv is not null && (inv.HasFlashlight || inv.HasSling || inv.HasBrassKnuckles) )
+					{
+						<div class="virt-strip">
+							@if ( inv.HasFlashlight ) { <label class="virt-tag" onmouseover=@HoverRow onclick=@(() => { PlayPouchOut( 0.44f ); p.RequestDropVirtualEquipRpc( "flashlight" ); })>FLASHLIGHT [F] ×</label> }
+							@if ( inv.HasSling ) { <label class="virt-tag" onmouseover=@HoverRow onclick=@(() => { PlayPouchOut( 0.44f ); p.RequestDropVirtualEquipRpc( "sling" ); })>WEAPON SLING ×</label> }
+							@if ( inv.HasBrassKnuckles ) { <label class="virt-tag warn" onmouseover=@HoverRow onclick=@(() => { PlayPouchOut( 0.44f ); p.RequestDropVirtualEquipRpc( "brass_knuckles" ); })>BRASS KNUCKLES ×</label> }
+						</div>
+					}
+
+					<label class="sec-title mt">@($"CARRIED ITEMS ({inv?.Items.Count ?? 0})")</label>
+					<div class="scroll-list">
+						@if ( inv is not null )
+						{
+							for ( int i = 0; i < inv.Items.Count; i++ )
+							{
+								int idx = i;
+								var it = inv.Items[i];
+								if ( it is null ) continue;
+								var d = ZWeaponDatabase.Get( it.WeaponId );
+								if ( d is null ) continue;
+								bool act = i == inv.ActiveIndex;
+								bool canSel = inv.CanSelectIndex( idx );
+								bool isMed = d.Category is ZWeaponCategory.Medicine or ZWeaponCategory.Consumable;
+								string wIco = ZGModContent.ResolveWeaponIcon( d.Id );
+								<div class="item-row @(act ? "active" : "") @(!canSel ? "disabled" : "")" onmouseover=@HoverRow>
+									@if ( !string.IsNullOrEmpty( wIco ) )
+									{
+										<div class="row-ico wep" style="background-image: url('@wIco');"></div>
+									}
+									<div class="ir-info" onclick=@(() => { if ( !canSel ) return; PlayPouchIn( 0.40f ); p.RequestSelectIndexRpc( idx ); })>
+										<label class="ir-name">@(d.Category == ZWeaponCategory.Grenade && it.StackCount > 1 ? $"{d.Name} x{it.StackCount}" : d.Name)</label>
+										<label class="ir-sub">@ItemSubLabel( it, d )</label>
+									</div>
+									<div class="ir-acts">
+										@if ( !(org?.Handcuffed ?? false) )
+										{
+											@if ( isMed ) { <label class="btn sm good" onclick=@(() => { PlayPouchIn( 0.45f ); p.RequestSelfHealWithItemRpc( idx ); })>USE</label> }
+											@if ( d.IsFirearm && (it.Clip > 0 || it.Chambered) ) { <label class="btn sm" onclick=@(() => { PlayPouchOut( 0.45f ); p.RequestUnloadItemIndexRpc( idx ); })>UNLOAD</label> }
+											@if ( d.Id != "weapon_hands_sh" ) { <label class="btn sm danger" onclick=@(() => { PlayPouchOut( 0.48f ); p.RequestDropItemIndexRpc( idx ); })>DROP</label> }
+										}
+									</div>
+								</div>
+							}
+						}
+					</div>
+
+					<div class="ammo-hdr">
+						<label class="sec-title mt">RESERVE AMMO</label>
+						@if ( inv is not null && inv.Ammo.Count > 0 )
+						{
+							<div class="ammo-presets">
+								<label class="ap-lbl">DROP:</label>
+								<label class="ap-btn @(_ammoDropPreset == 1 ? "active" : "")" onclick=@(() => _ammoDropPreset = 1)>1</label>
+								<label class="ap-btn @(_ammoDropPreset == 5 ? "active" : "")" onclick=@(() => _ammoDropPreset = 5)>5</label>
+								<label class="ap-btn @(_ammoDropPreset == 15 ? "active" : "")" onclick=@(() => _ammoDropPreset = 15)>15</label>
+								<label class="ap-btn @(_ammoDropPreset == 30 ? "active" : "")" onclick=@(() => _ammoDropPreset = 30)>30</label>
+								<label class="ap-btn @(_ammoDropPreset == -1 ? "active" : "")" onclick=@(() => _ammoDropPreset = -1)>HALF</label>
+								<label class="ap-btn @(_ammoDropPreset == -2 ? "active" : "")" onclick=@(() => _ammoDropPreset = -2)>ALL</label>
+							</div>
+						}
+					</div>
+					<div class="ammo-chips">
+						@if ( inv is not null && inv.Ammo.Count > 0 )
+						{
+							_sortedAmmoKeys.Clear();
+							foreach ( var k in inv.Ammo.Keys ) _sortedAmmoKeys.Add( k );
+							_sortedAmmoKeys.Sort( StringComparer.Ordinal );
+							for ( int ai = 0; ai < _sortedAmmoKeys.Count; ai++ )
+							{
+								string ammoKey = _sortedAmmoKeys[ai];
+								int ammoTotal = inv.Ammo[ammoKey];
+								int dropQty = _ammoDropPreset == -2 ? ammoTotal
+									: _ammoDropPreset == -1 ? Math.Max( 1, ammoTotal / 2 )
+									: Math.Min( ammoTotal, _ammoDropPreset );
+								<div class="ammo-chip"
+									 onmouseover=@HoverRow
+									 onclick=@(() => { PlayPouchOut( 0.42f ); p.RequestDropAmmoRpc( ammoKey, dropQty ); })
+									 onrightclick=@(() => { PlayPouchOut( 0.45f ); p.RequestDropAmmoRpc( ammoKey, ammoTotal ); })>
+									<label class="ac-k">@ammoKey</label>
+									<label class="ac-v">@($"×{ammoTotal}")</label>
+								</div>
+							}
+						}
+						else
+						{
+							<label class="ar-empty">No loose ammunition.</label>
+						}
+					</div>
+				</div>
+			</div>
+		</div>
+	}
+</root>

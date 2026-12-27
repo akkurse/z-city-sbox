@@ -1,0 +1,2208 @@
+@namespace ZCity
+@inherits PanelComponent
+
+@code {
+	// Cross-agent TextEntry focus flags (#116 T3, #117, #162, #165, #166)
+	public static bool IsTypingText { get; private set; }
+	public static bool IsTextEntryFocused => IsTypingText;
+
+	private int _tab = 3; // 0 Modes, 1 Shop, 2 Arsenal, 3 Appearance, 4 Maps, 5 Binds, 6 Server/Settings, 7 Guide
+	private ZHomicideSubMode _selectedSub = ZHomicideSubMode.Standard;
+	private string _shopGroup = "All";
+	private string _shopSearch = "";
+	private string _arsenalCat = "All";
+	private string _arsenalAttSlot = ""; // "", "sight", "iron", "barrel", "grip", "underbarrel"
+	private string _search = "";
+	private string _mapSearch = "";
+	private string _mapPrefix = "All";
+	private string _bindCat = "All";
+	private string _bindSearch = "";
+	private bool _guideRu = true;
+	private bool _wasOpen;
+	private float _lastHoverSfxAt;
+	private string _splashLine = "HOMIGRAD REALISM";
+
+	private TextEntry _shopSearchEntry;
+	private TextEntry _arsenalSearchEntry;
+	private TextEntry _rpNameEntry;
+	private TextEntry _mapSearchEntry;
+	private TextEntry _presetNameEntry;
+	private TextEntry _bindSearchEntry;
+
+	// Scroll containers & search change trackers (#136 #3, #435 #8)
+	private Panel _modeGridRef;
+	private Panel _shopGridRef;
+	private Panel _arsenalGridRef;
+	private Panel _mapGridRef;
+	private string _lastShopSearch = "";
+	private string _lastArsenalSearch = "";
+	private string _lastMapSearch = "";
+
+	// Appearance editor draft
+	private bool _appInit;
+	private string _rpNameDraft = "John Z-City";
+	private string _modelKey = "Male 07";
+	private string _genderFilter = "all"; // "all", "male", "female"
+	private string _jacketKey = "normal";
+	private string _pantsKey = "normal";
+	private string _bootsKey = "normal";
+	private int _facemapIdx;
+	private int _gloveIdx;
+	private string _hatAcc = "";
+	private string _faceAcc = "";
+	private string _bodyAcc = "";
+	private string _accCat = "head"; // "head", "face", "body"
+	private float _colorR = 0.72f;
+	private float _colorG = 0.12f;
+	private float _colorB = 0.12f;
+	private string _presetNameDraft = "";
+	private List<string> _presetNames = new();
+
+	// Live 3D Appearance ScenePanel preview (#124 #5, #432 #14, #435 #8)
+	private ScenePanel _appPreview;
+	private CameraComponent _prevCam;
+	private SkinnedModelRenderer _prevBody;
+	private readonly ZAnimPlayer _prevAnim = new();
+	private readonly List<GameObject> _prevSceneObjs = new();
+	private readonly List<(GameObject Go, ZAccessoryDef Def)> _prevAccs = new();
+	private string _prevAppliedSig = "";
+	private string _prevLoadedModel = "";
+	private int _prevGen;
+	private float _prevYawTarget = 0f;
+	private float _prevYawCur = 0f;
+	private float _prevZoomOffset = 0f;
+	private bool _prevHovering;
+	private bool _prevDragging;
+	private float _prevDragLastX;
+	private string _prevZoom = "all"; // "all", "head", "face", "torso", "legs", "boots", "hands"
+	private bool _prevIsFemale;
+	private int _cachedBotCount;
+	private float _nextBotCountAt;
+	private ZPlayerData _cachedLocalPd;
+	private float _nextPdScanAt;
+
+	private ZPlayerData GetCachedLocalPd( ZPlayer ply )
+	{
+		if ( ply is not null && ply.PlayerData.IsValid() )
+		{
+			_cachedLocalPd = ply.PlayerData;
+			return _cachedLocalPd;
+		}
+		if ( _cachedLocalPd.IsValid() ) return _cachedLocalPd;
+		if ( Time.Now >= _nextPdScanAt )
+		{
+			_nextPdScanAt = Time.Now + 0.5f;
+			_cachedLocalPd = ZPlayerData.Local;
+		}
+		return _cachedLocalPd.IsValid() ? _cachedLocalPd : null;
+	}
+
+	private static readonly string[] Tabs = [ "MODES", "SHOP", "ARSENAL", "APPEARANCE", "MAPS", "BINDS", "SERVER", "GUIDE" ];
+	private static readonly string[] BindCategories = [ "All", "Menus", "Movement", "Combat", "Quick Actions", "Engine", "Admin" ];
+	private static readonly string[] ShopGroups = [ "All", "Pistols", "SMGs", "Shotguns", "Rifles", "Snipers", "Armor", "Medicine", "Gear", "Ammo" ];
+	private static readonly string[] ShopGroupsSandbox = [ "All", "Pistols", "SMGs", "Shotguns", "Rifles", "Snipers", "Armor", "Medicine", "Gear", "Ammo", "Traitor" ];
+	private static readonly string[] ArsenalCats = [ "All", "Rifle", "Carbine", "SMG", "Pistol", "Revolver", "Shotgun", "Sniper", "LMG", "Launcher", "Melee", "Medicine", "Consumable", "Grenade", "Explosive", "Tool", "Traitor", "ARMOR", "AMMO" ];
+	private static readonly string[] MapCategories = [ "All", "City", "TTT", "RP", "Horror", "Sandbox" ];
+	private static readonly int[] RadioPresets = [ 886, 923, 975, 1018, 1045, 1078 ];
+	private static readonly float[] VolumePresets = [ 0f, 0.25f, 0.50f, 0.75f, 1.0f ];
+	private static readonly float[] FovPresets = [ 65f, 75f, 85f, 90f, 100f ];
+	private static readonly float[] ZoomSensPresets = [ 0.5f, 0.75f, 1.0f, 1.25f, 1.5f ];
+	private static readonly int[] LeanMulPresets = [ 0, 4, 7, 10 ];
+	private static readonly string[] SplashLines =
+	[
+		"HOMIGRAD REALISM · CHECK YOUR CORNERS",
+		"BLEEDING IS ONLY TEMPORARY",
+		"TRUST NOBODY · CHECK THEIR PULSE",
+		"KEEP A TOURNIQUET IN YOUR POCKET",
+		"PRESS [H] TO EMBRACE RAGDOLL PHYSICS",
+		"S&BOX EDITION · Z-CITY"
+	];
+	private static readonly (string Name, float R, float G, float B)[] ColorSwatches =
+	[
+		("Crimson", 0.72f, 0.12f, 0.12f),
+		("White", 0.92f, 0.92f, 0.90f),
+		("Charcoal", 0.22f, 0.23f, 0.26f),
+		("Olive", 0.32f, 0.44f, 0.24f),
+		("Navy", 0.16f, 0.30f, 0.62f),
+		("Cyan", 0.22f, 0.68f, 0.78f),
+		("Amber", 0.86f, 0.58f, 0.14f),
+		("Orange", 0.88f, 0.36f, 0.12f),
+		("Violet", 0.54f, 0.26f, 0.74f),
+		("Pink", 0.84f, 0.36f, 0.58f),
+		("Tan", 0.72f, 0.62f, 0.44f),
+		("Forest", 0.14f, 0.42f, 0.28f)
+	];
+	private static readonly (float Temp, string Label)[] TempPresets =
+	[
+		(-25f, "-25°C WINTER"),
+		(4f, "4°C COLD"),
+		(20f, "20°C MILD"),
+		(32f, "32°C HOT"),
+		(52f, "52°C HEATWAVE")
+	];
+
+	private void SfxHover()
+	{
+		if ( Time.Now - _lastHoverSfxAt < 0.06f ) return;
+		_lastHoverSfxAt = Time.Now;
+		ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap-resonant.wav.vsnd", 0.28f, 1f, ZSounds.UiHover );
+	}
+
+	private static void SfxClick() => ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_depress.wav.vsnd", 0.52f, 1f, ZSounds.UiPress );
+	private static void SfxClose() => ZMath.PlayMountedUi( "mount://gmod/sound/shitty/tap_release.wav.vsnd", 0.44f, 0.90f, ZSounds.UiPress );
+	private static void SfxToggle() => ZMath.PlayMountedUi( "mount://gmod/sound/glide/headlights_on.wav.vsnd", 0.48f, 1f, ZSounds.UiPress );
+	private static void SfxDeny() => ZMath.PlayMountedUi( "mount://gmod/sound/buttons/button10.wav.vsnd", 0.55f, 1f, ZSounds.UiDeny );
+	private static void SfxBuy() => ZMath.PlayMountedUi( "mount://gmod/sound/items/ammo_pickup.wav.vsnd", 0.55f, 1f, ZSounds.UiPress );
+	private static void SfxSupply() => ZMath.PlayMountedUi( "mount://gmod/sound/items/ammocrate_open.wav.vsnd", 0.55f, 1f, ZSounds.UiPress );
+
+	private static string ModeDesc( ZGameModeId id ) => id switch
+	{
+		ZGameModeId.Homicide => "Social deduction & realism. Innocents, Gunman, Traitor (+subroles & professions), police reinforcements.",
+		ZGameModeId.HomicideFear => "Psychological survival horror in pitch-dark fog. An unseen entity stalks players — stay together or panic.",
+		ZGameModeId.TDM => "Terrorists vs SWAT with $6500 buy menu and full armor/ballistics.",
+		ZGameModeId.CStrike => "Bomb defusal featuring Z-City's 6-digit Mastermind PIN keypad.",
+		ZGameModeId.DM => "Free-for-all deathmatch with random shared weapon & shrinking combat zone.",
+		ZGameModeId.Riot => "Police with riot gear, tonfas & tasers vs armed rioters.",
+		ZGameModeId.GangWars => "Bloodz vs Grove Street turf war with SWAT raid timer.",
+		ZGameModeId.CrisisResponse => "SWAT breachers vs barricaded suspects with duct tape & door wedges.",
+		ZGameModeId.Defense => "Wave survival. Commander calls in medkit, weapon & armor supply drops.",
+		ZGameModeId.HL2DM => "Resistance vs Combine Soldiers with AR2 & Pulse weaponry.",
+		ZGameModeId.Pathowogen => "Asymmetric infection outbreak. Avoid C- blood & infected claws.",
+		ZGameModeId.Superfighters => "Arcade-brutal FFA melee/gun arena with regenerating floor loot.",
+		ZGameModeId.ScugArena => "Rain World Slugcat FFA arena (Survivor, Artificer, Gourmand, Rivulet, Saint) with 20s countdown.",
+		ZGameModeId.Coop => "Half-Life 2 CO-OP: Gordon Freeman, Medics & Grenadiers vs Combine waves. Possess ally bots [E].",
+		ZGameModeId.Sandbox => "Free testing & practice. Spawn any of 180+ items, armor, attachments, ammo & bots.",
+		_ => ""
+	};
+
+	private void BlurEntries()
+	{
+		_shopSearchEntry?.Blur();
+		_arsenalSearchEntry?.Blur();
+		_rpNameEntry?.Blur();
+		_mapSearchEntry?.Blur();
+		_presetNameEntry?.Blur();
+		_bindSearchEntry?.Blur();
+		IsTypingText = false;
+	}
+
+	private void ResetScroll( Panel p )
+	{
+		if ( p.IsValid() ) p.ScrollOffset = Vector2.Zero;
+	}
+
+	private static bool IsTabVisible( int idx, bool adminAllowed, bool hasLegitShop )
+	{
+		if ( adminAllowed ) return idx >= 0 && idx < Tabs.Length;
+		return idx == 3 || idx == 5 || idx == 6 || idx == 7 || (idx == 1 && hasLegitShop);
+	}
+
+	private void SetTab( int idx )
+	{
+		if ( _tab == idx ) return;
+		SfxClick();
+		if ( _tab == 3 && idx != 3 ) CleanupPreviewScene();
+		if ( _tab == 5 && idx != 5 ) ZKeybinds.CancelCapture();
+		_tab = idx;
+		ResetScroll( _modeGridRef );
+		ResetScroll( _shopGridRef );
+		ResetScroll( _arsenalGridRef );
+		ResetScroll( _mapGridRef );
+	}
+
+	private void Close()
+	{
+		SfxClose();
+		BlurEntries();
+		ZKeybinds.CancelCapture();
+		CleanupPreviewScene();
+		ZPlayer.GameMenuOpen = false;
+	}
+
+	protected override void OnDestroy()
+	{
+		BlurEntries();
+		ZKeybinds.CancelCapture();
+		CleanupPreviewScene();
+		ZPlayer.GameMenuOpen = false;
+	}
+
+	private static bool MatchesMapCategory( ZWorkshopMapInfo map, string category )
+	{
+		if ( map is null || category == "All" ) return true;
+		return string.Equals( map.Category, category, StringComparison.OrdinalIgnoreCase );
+	}
+
+	private static string MapTagBadge( string mapName )
+	{
+		if ( string.IsNullOrEmpty( mapName ) ) return "MAP";
+		int dot = mapName.IndexOf( '.' );
+		if ( dot > 0 ) return mapName[..Math.Min( dot, 6 )].ToUpperInvariant();
+		int u = mapName.IndexOf( '_' );
+		return u > 0 ? mapName[..u].ToUpperInvariant() : "MAP";
+	}
+
+	private void TriggerWorkshopMapSearch( string query )
+	{
+		_ = ZMapLoader.RefreshWorkshopMapsAsync( query );
+	}
+
+	private void OpenNativeMapBrowser( ZGameManager gm )
+	{
+		if ( !ZGameManager.IsAdminUiAllowed() || ZMapLoader.IsLoadingMap || gm is null ) { SfxDeny(); return; }
+		SfxClick();
+		Close();
+		Game.Overlay.ShowMapSelector( picked =>
+		{
+			if ( string.IsNullOrWhiteSpace( picked ) ) return;
+			var curGm = ZGameManager.Current;
+			if ( curGm.IsValid() )
+				curGm.RequestLoadMapRpc( picked.Trim() );
+		}, "*" );
+	}
+
+	private static bool IsAttachmentCompatible( ZWeaponDef def, ZAttachmentDef att )
+	{
+		if ( def is null || att is null ) return true;
+		return ZInventory.IsAttachmentCompatible( def.Id, att.Id, out _ );
+	}
+
+	private static string ResolveAmmoCaliberIcon( string ammoName )
+	{
+		if ( string.IsNullOrEmpty( ammoName ) ) return null;
+		string path = ammoName.Contains( "12/70", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "gauge", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "23x75", StringComparison.OrdinalIgnoreCase )
+			? "mount://gmod/materials/vgui/hud/bullets/buck_caliber.png.vtex"
+			: (ammoName.Contains( "9x19", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "9x17", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".22", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".38", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".357", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".40", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".44", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".45", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( ".50", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "7.65", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "4.6", StringComparison.OrdinalIgnoreCase ) || ammoName.Contains( "5.7", StringComparison.OrdinalIgnoreCase ))
+				? "mount://gmod/materials/vgui/hud/bullets/low_caliber.png.vtex"
+				: "mount://gmod/materials/vgui/hud/bullets/high_caliber.png.vtex";
+		return ZGModContent.ResolvePath( path );
+	}
+
+	private static string ArsenalLaserLabel( ZWeaponItem item )
+	{
+		if ( item is null || (!item.HasLaser && string.IsNullOrEmpty( item.LaserId )) ) return "LASER";
+		return item.LaserToggle switch
+		{
+			1 => "LASER: BEAM",
+			2 => "LASER: LIGHT",
+			3 => "LASER: BOTH",
+			_ => "LASER: OFF"
+		};
+	}
+
+	// #430 #12: Match ZPlayer.SanitizeRpName exact allowed charset (Latin/Cyrillic/space/'-'/'\'', >= 2 letters)
+	private static bool IsValidRpName( string name )
+	{
+		if ( string.IsNullOrWhiteSpace( name ) ) return false;
+		string t = name.Trim();
+		if ( t.Length < 2 || t.Length > 25 ) return false;
+		int letters = 0;
+		foreach ( char c in t )
+		{
+			bool isLatin = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+			bool isCyrillic = (c >= '\u0410' && c <= '\u044F') || c == '\u0401' || c == '\u0451';
+			if ( isLatin || isCyrillic ) letters++;
+			else if ( c != ' ' && c != '-' && c != '\'' ) return false;
+		}
+		return letters >= 2;
+	}
+
+	private void RefreshPresetNames()
+	{
+		_presetNames.Clear();
+		try
+		{
+			if ( FileSystem.Data.DirectoryExists( "zcity/appearances/presets" ) )
+			{
+				foreach ( var f in FileSystem.Data.FindFile( "zcity/appearances/presets", "*.json" ) )
+				{
+					string n = System.IO.Path.GetFileNameWithoutExtension( f );
+					if ( !string.IsNullOrWhiteSpace( n ) ) _presetNames.Add( n );
+				}
+				_presetNames.Sort( StringComparer.OrdinalIgnoreCase );
+			}
+		}
+		catch { }
+	}
+
+	private static string SanitizePresetName( string raw )
+	{
+		if ( string.IsNullOrWhiteSpace( raw ) ) return "";
+		var sb = new System.Text.StringBuilder();
+		foreach ( char c in raw.Trim() )
+		{
+			if ( char.IsLetterOrDigit( c ) || c == '_' || c == '-' || c == ' ' )
+				sb.Append( c );
+		}
+		string s = sb.ToString().Trim();
+		return s.Length > 24 ? s[..24] : s;
+	}
+
+	private void SaveAppearancePreset()
+	{
+		string name = SanitizePresetName( _presetNameDraft );
+		if ( string.IsNullOrEmpty( name ) )
+		{
+			SfxDeny();
+			ZNotify.PushSystemChatLocal( "Enter a preset name first.", ZNotifyTone.Warn );
+			return;
+		}
+		try
+		{
+			FileSystem.Data.CreateDirectory( "zcity/appearances/presets" );
+			var data = BuildAppearanceSaveData( _rpNameDraft?.Trim() ?? "John Z-City" );
+			FileSystem.Data.WriteJson( $"zcity/appearances/presets/{name}.json", data );
+			_presetNameDraft = "";
+			RefreshPresetNames();
+			ZMath.PlayMountedUi( ZGModAssets.SndApplyIron, 0.65f, 1.05f, ZSounds.UiPress );
+			ZNotify.PushSystemChatLocal( $"Saved preset '{name}'.", ZNotifyTone.Good );
+		}
+		catch
+		{
+			SfxDeny();
+		}
+	}
+
+	private void LoadAppearancePreset( string name )
+	{
+		try
+		{
+			string path = $"zcity/appearances/presets/{name}.json";
+			if ( !FileSystem.Data.FileExists( path ) ) return;
+			var data = FileSystem.Data.ReadJson<ZAppearanceSaveData>( path );
+			if ( data is null ) return;
+			ApplyDraftFromData( data );
+			ZMath.PlayAppearanceFoley( false );
+			ZNotify.PushSystemChatLocal( $"Loaded preset '{name}'.", ZNotifyTone.Info );
+		}
+		catch { }
+	}
+
+	private void DeleteAppearancePreset( string name )
+	{
+		try
+		{
+			string path = $"zcity/appearances/presets/{name}.json";
+			if ( FileSystem.Data.FileExists( path ) ) FileSystem.Data.DeleteFile( path );
+			RefreshPresetNames();
+			SfxClose();
+		}
+		catch { }
+	}
+
+	private ZAppearanceSaveData BuildAppearanceSaveData( string cleanName ) => new()
+	{
+		CitizenModelKey = _modelKey,
+		JacketKey = _jacketKey,
+		PantsKey = _pantsKey,
+		BootsKey = _bootsKey,
+		FacemapIndex = _facemapIdx,
+		GloveIndex = _gloveIdx,
+		HatAccessory = _hatAcc,
+		FaceAccessory = _faceAcc,
+		BodyAccessory = _bodyAcc,
+		RpName = cleanName,
+		ColorR = _colorR,
+		ColorG = _colorG,
+		ColorB = _colorB
+	};
+
+	private void ApplyDraftFromData( ZAppearanceSaveData data )
+	{
+		if ( data is null ) return;
+		if ( !string.IsNullOrEmpty( data.CitizenModelKey ) ) _modelKey = data.CitizenModelKey;
+		if ( !string.IsNullOrEmpty( data.JacketKey ) ) _jacketKey = data.JacketKey;
+		if ( !string.IsNullOrEmpty( data.PantsKey ) ) _pantsKey = data.PantsKey;
+		if ( !string.IsNullOrEmpty( data.BootsKey ) ) _bootsKey = data.BootsKey;
+		_facemapIdx = data.FacemapIndex;
+		_gloveIdx = data.GloveIndex;
+		_hatAcc = data.HatAccessory ?? "";
+		_faceAcc = data.FaceAccessory ?? "";
+		_bodyAcc = data.BodyAccessory ?? "";
+		if ( !string.IsNullOrWhiteSpace( data.RpName ) ) _rpNameDraft = data.RpName;
+		_colorR = Math.Clamp( data.ColorR, 0f, 1f );
+		_colorG = Math.Clamp( data.ColorG, 0f, 1f );
+		_colorB = Math.Clamp( data.ColorB, 0f, 1f );
+	}
+
+	private void LoadAppearanceDraft()
+	{
+		var saved = ZAppearanceDatabase.LoadLocalAppearance();
+		var pd = ZPlayerData.Local;
+		_modelKey = !string.IsNullOrEmpty( saved?.CitizenModelKey ) ? saved.CitizenModelKey : (!string.IsNullOrEmpty( pd?.CitizenModelKey ) ? pd.CitizenModelKey : "Male 07");
+		_jacketKey = !string.IsNullOrEmpty( saved?.JacketKey ) ? saved.JacketKey : (pd?.JacketKey ?? "normal");
+		_pantsKey = !string.IsNullOrEmpty( saved?.PantsKey ) ? saved.PantsKey : (pd?.PantsKey ?? "normal");
+		_bootsKey = !string.IsNullOrEmpty( saved?.BootsKey ) ? saved.BootsKey : (pd?.BootsKey ?? "normal");
+		_facemapIdx = saved?.FacemapIndex ?? pd?.FacemapIndex ?? 0;
+		_gloveIdx = saved?.GloveIndex ?? pd?.GloveIndex ?? 0;
+		_hatAcc = saved?.HatAccessory ?? pd?.HatAccessory ?? "";
+		_faceAcc = saved?.FaceAccessory ?? pd?.FaceAccessory ?? "";
+		_bodyAcc = saved?.BodyAccessory ?? pd?.BodyAccessory ?? "";
+		_colorR = saved is not null ? Math.Clamp( saved.ColorR, 0f, 1f ) : 0.72f;
+		_colorG = saved is not null ? Math.Clamp( saved.ColorG, 0f, 1f ) : 0.12f;
+		_colorB = saved is not null ? Math.Clamp( saved.ColorB, 0f, 1f ) : 0.12f;
+		_rpNameDraft = !string.IsNullOrWhiteSpace( saved?.RpName ) ? saved.RpName
+			: (pd.IsValid() ? (string.IsNullOrWhiteSpace( pd.PreferredRpName ) ? pd.RpName : pd.PreferredRpName) : "John Z-City");
+		RefreshPresetNames();
+	}
+
+	private void RandomizeAllAppearance()
+	{
+		var models = ZGModCatalog.CitizenModels;
+		var cm = models[Game.Random.Int( 0, models.Length - 1 )];
+		_modelKey = cm.Key;
+		var clothes = cm.IsFemale ? ZGModCatalog.ClothesKeysFemale : ZGModCatalog.ClothesKeysMale;
+		_jacketKey = clothes[Game.Random.Int( 0, clothes.Length - 1 )];
+		_pantsKey = clothes[Game.Random.Int( 0, clothes.Length - 1 )];
+		_bootsKey = clothes[Game.Random.Int( 0, clothes.Length - 1 )];
+		_facemapIdx = Game.Random.Int( 0, Math.Max( 0, cm.FaceCount ) );
+		_gloveIdx = Game.Random.Int( 0, ZGModCatalog.GloveNames.Length - 1 );
+		var hats = ZGModCatalog.Accessories.Values.Where( a => !a.DisallowInEditor && a.Placement is "head" or "ears" ).ToList();
+		var faces = ZGModCatalog.Accessories.Values.Where( a => !a.DisallowInEditor && a.Placement == "face" ).ToList();
+		var bodies = ZGModCatalog.Accessories.Values.Where( a => !a.DisallowInEditor && a.Placement is "torso" or "spine" ).ToList();
+		_hatAcc = Game.Random.Float() < 0.65f && hats.Count > 0 ? hats[Game.Random.Int( 0, hats.Count - 1 )].Id : "";
+		_faceAcc = Game.Random.Float() < 0.45f && faces.Count > 0 ? faces[Game.Random.Int( 0, faces.Count - 1 )].Id : "";
+		_bodyAcc = Game.Random.Float() < 0.40f && bodies.Count > 0 ? bodies[Game.Random.Int( 0, bodies.Count - 1 )].Id : "";
+		var sw = ColorSwatches[Game.Random.Int( 0, ColorSwatches.Length - 1 )];
+		_colorR = sw.R; _colorG = sw.G; _colorB = sw.B;
+		_rpNameDraft = ZAppearanceDatabase.RandomRpName( cm.IsFemale );
+		ZMath.PlayMountedUi( "mount://gmod/sound/buttons/button14.wav.vsnd", 0.45f, 1f, ZSounds.UiPress );
+	}
+
+	private void SaveAndApplyAppearance()
+	{
+		string cleanName = (_rpNameDraft ?? "").Trim();
+		if ( !IsValidRpName( cleanName ) )
+		{
+			SfxDeny();
+			ZNotify.PushSystemChatLocal( "RP Name must be 2–25 letters/spaces (Latin or Cyrillic).", ZNotifyTone.Warn );
+			return;
+		}
+		_rpNameDraft = cleanName;
+		var data = BuildAppearanceSaveData( cleanName );
+		ZAppearanceDatabase.SaveLocalAppearance( data );
+		var lp = ZPlayer.Local;
+		if ( lp.IsValid() )
+		{
+			lp.ApplySavedAppearanceRpc( _modelKey, _jacketKey, _pantsKey, _bootsKey, _facemapIdx, _gloveIdx, _hatAcc, _faceAcc, _bodyAcc, cleanName );
+			lp.ApplySavedColorRpc( _colorR, _colorG, _colorB );
+			ZNotify.PushSystemChatLocal( "Appearance saved & applied.", ZNotifyTone.Good );
+		}
+		else
+		{
+			ZNotify.PushSystemChatLocal( "Appearance saved (applies on spawn).", ZNotifyTone.Good );
+		}
+		ZMath.PlayMountedUi( ZGModAssets.SndApplyIron, 0.72f, 1f, ZSounds.UiPress );
+	}
+
+	// ---- Live 3D <ScenePanel> Appearance Preview (GPU-safe: ambient + unshadowed directional lights only) ----
+	private void CleanupPreviewScene()
+	{
+		_prevGen++;
+		foreach ( var (go, _) in _prevAccs ) if ( go.IsValid() ) go.Destroy();
+		_prevAccs.Clear();
+		foreach ( var go in _prevSceneObjs ) if ( go.IsValid() ) go.Destroy();
+		_prevSceneObjs.Clear();
+		_prevCam = null;
+		_prevBody = null;
+		_prevAppliedSig = "";
+		_prevLoadedModel = "";
+		_prevDragging = false;
+		_prevHovering = false;
+		_prevZoomOffset = 0f;
+	}
+
+	private void UpdateAppearancePreview( float dt )
+	{
+		if ( !ZPlayer.GameMenuOpen || _tab != 3 || !_appPreview.IsValid() || !_appPreview.RenderScene.IsValid() )
+		{
+			if ( _prevSceneObjs.Count > 0 ) CleanupPreviewScene();
+			return;
+		}
+
+		// Initialize lightweight preview scene (Camera + Ambient + 2 unshadowed DirectionalLights)
+		if ( !_prevCam.IsValid() || !_prevBody.IsValid() )
+		{
+			CleanupPreviewScene();
+			using ( _appPreview.RenderScene.Push() )
+			{
+				var camGo = new GameObject( true, "AppPreviewCam" );
+				_prevCam = camGo.AddComponent<CameraComponent>();
+				_prevCam.FieldOfView = 34f;
+				_prevCam.ZNear = 2f;
+				_prevCam.ZFar = 450f;
+				_prevCam.BackgroundColor = new Color( 0.055f, 0.060f, 0.075f, 1f );
+				_prevSceneObjs.Add( camGo );
+
+				var ambGo = new GameObject( true, "AppPreviewAmb" );
+				ambGo.AddComponent<AmbientLight>().Color = new Color( 0.28f, 0.30f, 0.35f );
+				_prevSceneObjs.Add( ambGo );
+
+				var keyGo = new GameObject( true, "AppPreviewKey" );
+				var key = keyGo.AddComponent<DirectionalLight>();
+				key.WorldRotation = Rotation.LookAt( new Vector3( -0.8f, -0.45f, -0.45f ).Normal );
+				key.LightColor = new Color( 1.0f, 0.96f, 0.92f ) * 1.45f;
+				key.Shadows = false;
+				_prevSceneObjs.Add( keyGo );
+
+				var rimGo = new GameObject( true, "AppPreviewRim" );
+				var rim = rimGo.AddComponent<DirectionalLight>();
+				rim.WorldRotation = Rotation.LookAt( new Vector3( 0.85f, 0.5f, -0.2f ).Normal );
+				rim.LightColor = new Color( 0.78f, 0.84f, 0.96f ) * 0.65f;
+				rim.Shadows = false;
+				_prevSceneObjs.Add( rimGo );
+
+				var bodyGo = new GameObject( true, "AppPreviewBody" );
+				_prevBody = bodyGo.AddComponent<SkinnedModelRenderer>();
+				_prevBody.UseAnimGraph = false;
+				_prevBody.RenderType = ModelRenderer.ShadowRenderType.Off;
+				_prevSceneObjs.Add( bodyGo );
+			}
+			_prevAppliedSig = "";
+			_prevLoadedModel = "";
+		}
+
+		// Rebuild model, materials & accessories when draft changes
+		string sig = $"{_modelKey}|{_jacketKey}|{_pantsKey}|{_bootsKey}|{_facemapIdx}|{_gloveIdx}|{_hatAcc}|{_faceAcc}|{_bodyAcc}|{_colorR:F2}|{_colorG:F2}|{_colorB:F2}";
+		if ( sig != _prevAppliedSig && _prevBody.IsValid() )
+		{
+			_prevAppliedSig = sig;
+			var cit = ZGModCatalog.FindCitizen( _modelKey );
+			_prevIsFemale = cit.IsFemale;
+			string modelPath = ZGModContent.ResolvePath( cit.Model );
+			int snapGen = ++_prevGen;
+			string mk = _modelKey, jk = _jacketKey, pk = _pantsKey, bk = _bootsKey;
+			int fm = _facemapIdx, gl = _gloveIdx;
+			Color col = new Color( _colorR, _colorG, _colorB );
+
+			if ( !string.Equals( modelPath, _prevLoadedModel, StringComparison.OrdinalIgnoreCase ) )
+			{
+				_prevLoadedModel = modelPath ?? "";
+				var mdl = ZGModContent.GetModelOrFallback( modelPath, null, loaded =>
+				{
+					if ( _prevGen == snapGen && _prevBody.IsValid() && loaded is not null )
+					{
+						_prevBody.Model = loaded;
+						ZPlayer.ApplyCitizenMaterials( _prevBody, mk, jk, pk, bk, fm, gl, false, ZPlayerClassId.Default, 0, col );
+						BindPreviewIdle( loaded, cit.IsFemale );
+						RebuildPreviewAccessories( cit.IsFemale, snapGen );
+					}
+				}, out bool ok );
+				if ( ok && mdl is not null )
+				{
+					_prevBody.Model = mdl;
+					ZPlayer.ApplyCitizenMaterials( _prevBody, mk, jk, pk, bk, fm, gl, false, ZPlayerClassId.Default, 0, col );
+					BindPreviewIdle( mdl, cit.IsFemale );
+					RebuildPreviewAccessories( cit.IsFemale, snapGen );
+				}
+			}
+			else if ( _prevBody.Model is not null )
+			{
+				ZPlayer.ApplyCitizenMaterials( _prevBody, mk, jk, pk, bk, fm, gl, false, ZPlayerClassId.Default, 0, col );
+				RebuildPreviewAccessories( cit.IsFemale, snapGen );
+			}
+		}
+
+		// #435 #8: Interactive drag-orbit & wheel-zoom on 3D Appearance ScenePanel
+		if ( _prevDragging )
+		{
+			if ( !Input.Down( "attack1" ) ) _prevDragging = false;
+			else
+			{
+				float dx = Mouse.Position.x - _prevDragLastX;
+				_prevDragLastX = Mouse.Position.x;
+				_prevYawTarget += dx * 0.65f;
+			}
+		}
+		if ( _prevHovering && MathF.Abs( Input.MouseWheel.y ) > 0.01f )
+			_prevZoomOffset = Math.Clamp( _prevZoomOffset - Input.MouseWheel.y * 8f, -16f, 28f );
+
+		// Smooth camera yaw + section zoom + natural idle breathing pose (#432 #14)
+		_prevYawCur = MathX.Lerp( _prevYawCur, _prevYawTarget, Math.Clamp( dt * 10f, 0f, 1f ) );
+		if ( _prevBody.IsValid() )
+		{
+			_prevBody.WorldRotation = Rotation.FromYaw( _prevYawCur );
+			if ( _prevBody.Model is not null && _prevAnim.Bank is not null )
+				_prevAnim.EvaluateAndApply( _prevBody, _prevBody.WorldTransform );
+		}
+
+		var (targetZ, dist) = _prevZoom switch
+		{
+			"head" => (64f, 34f),
+			"face" => (63f, 24f),
+			"torso" => (46f, 52f),
+			"legs" => (22f, 56f),
+			"boots" => (8f, 38f),
+			"hands" => (36f, 44f),
+			_ => (38f, 118f)
+		};
+		float finalDist = Math.Clamp( dist + _prevZoomOffset, 18f, 155f );
+
+		if ( _prevCam.IsValid() )
+		{
+			var sz = _appPreview.Box.Rect.Size;
+			if ( sz.x > 4f && sz.y > 4f ) _prevCam.CustomSize = sz;
+			var camPos = new Vector3( finalDist, 0f, targetZ + 2f );
+			var lookAt = new Vector3( 0f, 0f, targetZ );
+			_prevCam.WorldPosition = camPos;
+			_prevCam.WorldRotation = Rotation.LookAt( (lookAt - camPos).Normal, Vector3.Up );
+		}
+
+		// Align non-bonemerge preview accessories to animated preview skeleton bones
+		if ( _prevBody.IsValid() && _prevBody.Model is not null && _prevAccs.Count > 0 )
+		{
+			bool isFem = _prevIsFemale;
+			foreach ( var (go, def) in _prevAccs )
+			{
+				if ( !go.IsValid() || def.BoneMerge ) continue;
+				bool gotBone = (_prevAnim.Bank is not null && _prevAnim.TryGetBoneWorld( def.Bone, out var bt ))
+					|| _prevBody.TryGetBoneTransform( def.Bone, out bt );
+				if ( gotBone )
+				{
+					var bUnscaled = bt.WithScale( 1f );
+					go.WorldPosition = bUnscaled.PointToWorld( isFem ? def.FemalePos : def.MalePos );
+					go.WorldRotation = bUnscaled.Rotation * (isFem ? def.FemaleAng : def.MaleAng).ToRotation();
+					go.WorldScale = isFem ? def.FemaleScale : def.MaleScale;
+				}
+			}
+		}
+	}
+
+	private void BindPreviewIdle( Model mdl, bool isFemale )
+	{
+		if ( mdl is null ) return;
+		if ( _prevAnim.Bind( mdl, isFemale ? "models/f_anm.mdl" : "models/m_anm.mdl" ) )
+			_prevAnim.Play( "idle_all_01", looping: true );
+	}
+
+	private static void ApplyPreviewAccessoryLook( ModelRenderer mr, ZAccessoryDef def, Color userCol )
+	{
+		if ( !mr.IsValid() || def is null ) return;
+		if ( def.Skin > 0 ) ZGModContent.ApplySkin( mr, def.Skin );
+		ZGModContent.ApplyBodyGroups( mr, def.BodyGroups );
+		ZGModContent.FixMissingMaterials( mr, false );
+		if ( !string.IsNullOrEmpty( def.SubMaterial ) )
+		{
+			string smCand = def.SubMaterial.StartsWith( "mount://", StringComparison.OrdinalIgnoreCase )
+				? def.SubMaterial
+				: $"mount://gmod/materials/{def.SubMaterial.TrimStart( '/' )}.vmt.vmat";
+			string smRes = ZGModContent.ResolvePath( smCand );
+			if ( !string.IsNullOrEmpty( smRes ) )
+			{
+				var mat = Material.Load( smRes );
+				if ( mat is not null ) { mr.Materials.SetOverride( 0, mat ); mr.Materials.Apply(); }
+			}
+		}
+		if ( def.ColorOverride.HasValue ) mr.Tint = def.ColorOverride.Value;
+		else if ( def.Colorable ) mr.Tint = userCol;
+	}
+
+	private void RebuildPreviewAccessories( bool isFemale, int snapGen )
+	{
+		foreach ( var (go, _) in _prevAccs ) if ( go.IsValid() ) go.Destroy();
+		_prevAccs.Clear();
+		if ( !_appPreview.IsValid() || !_appPreview.RenderScene.IsValid() || !_prevBody.IsValid() ) return;
+
+		var userCol = new Color( _colorR, _colorG, _colorB );
+		string[] ids = [ _hatAcc, _faceAcc, _bodyAcc ];
+		using ( _appPreview.RenderScene.Push() )
+		{
+			foreach ( var aid in ids )
+			{
+				if ( string.IsNullOrEmpty( aid ) ) continue;
+				var def = ZGModCatalog.GetAccessory( aid );
+				if ( def is null ) continue;
+				string mp = ZGModContent.ResolvePath( isFemale && !string.IsNullOrEmpty( def.FemaleModel ) ? def.FemaleModel : def.Model );
+				if ( string.IsNullOrEmpty( mp ) ) continue;
+
+				if ( def.BoneMerge )
+				{
+					var go = new GameObject( true, $"PrevAccBM_{def.Id}" ) { Parent = _prevBody.GameObject };
+					var smr = go.AddComponent<SkinnedModelRenderer>();
+					smr.BoneMergeTarget = _prevBody;
+					smr.UseAnimGraph = false;
+					if ( def.ColorOverride.HasValue ) smr.Tint = def.ColorOverride.Value;
+					else if ( def.Colorable ) smr.Tint = userCol;
+					var mdl = ZGModContent.GetModelOrFallback( mp, null, loaded =>
+					{
+						if ( _prevGen == snapGen && smr.IsValid() && loaded is not null )
+						{
+							smr.Model = loaded;
+							ApplyPreviewAccessoryLook( smr, def, userCol );
+						}
+					}, out bool ok );
+					if ( ok && mdl is not null )
+					{
+						smr.Model = mdl;
+						ApplyPreviewAccessoryLook( smr, def, userCol );
+					}
+					_prevAccs.Add( (go, def) );
+				}
+				else
+				{
+					var go = new GameObject( true, $"PrevAcc_{def.Id}" );
+					var mr = go.AddComponent<ModelRenderer>();
+					if ( def.ColorOverride.HasValue ) mr.Tint = def.ColorOverride.Value;
+					else if ( def.Colorable ) mr.Tint = userCol;
+					var mdl = ZGModContent.GetModelOrFallback( mp, null, loaded =>
+					{
+						if ( _prevGen == snapGen && mr.IsValid() && loaded is not null )
+						{
+							mr.Model = loaded;
+							ApplyPreviewAccessoryLook( mr, def, userCol );
+						}
+					}, out bool ok );
+					if ( ok && mdl is not null )
+					{
+						mr.Model = mdl;
+						ApplyPreviewAccessoryLook( mr, def, userCol );
+					}
+					_prevAccs.Add( (go, def) );
+				}
+			}
+		}
+	}
+
+	private void StepGunOrigin( float dx, float dy, float dz )
+	{
+		SfxClick();
+		// #432 #1: Edit ONLY ZConVars.GunOrigin* and keep ZPlayer.GunOrigin* = 0f (Transform.cs sums both!)
+		ZConVars.GunOriginX = Math.Clamp( ZConVars.GunOriginX + dx, -4f, 4f );
+		ZConVars.GunOriginY = Math.Clamp( ZConVars.GunOriginY + dy, -4f, 4f );
+		ZConVars.GunOriginZ = Math.Clamp( ZConVars.GunOriginZ + dz, -4f, 4f );
+		ZPlayer.GunOriginX = 0f;
+		ZPlayer.GunOriginY = 0f;
+		ZPlayer.GunOriginZ = 0f;
+	}
+
+	protected override void OnUpdate()
+	{
+		bool open = ZPlayer.GameMenuOpen;
+
+		// Fast-path: when closed and already cleaned up, skip ALL scene/player queries & DOM calls!
+		if ( !open && !_wasOpen )
+		{
+			if ( IsTypingText ) IsTypingText = false;
+			if ( _prevSceneObjs.Count > 0 ) CleanupPreviewScene();
+			return;
+		}
+
+		// Update IsTypingText focus flag BEFORE Escape handling (#116 T3, #165 #1)
+		IsTypingText = open && (
+			(_shopSearchEntry.IsValid() && _shopSearchEntry.HasFocus)
+			|| (_arsenalSearchEntry.IsValid() && _arsenalSearchEntry.HasFocus)
+			|| (_rpNameEntry.IsValid() && _rpNameEntry.HasFocus)
+			|| (_mapSearchEntry.IsValid() && _mapSearchEntry.HasFocus)
+			|| (_presetNameEntry.IsValid() && _presetNameEntry.HasFocus)
+			|| (_bindSearchEntry.IsValid() && _bindSearchEntry.HasFocus)
+		);
+
+		if ( open )
+			ZKeybinds.TickCapture();
+
+		if ( open && Input.EscapePressed && !ZKeybinds.SuppressHotkeysNow )
+		{
+			if ( IsTypingText )
+			{
+				BlurEntries();
+			}
+			else if ( !ZPlayer.Local.IsValid() && !ZSpectator.Local.IsValid() )
+			{
+				Close();
+				open = false;
+			}
+		}
+
+		if ( open != _wasOpen )
+			SetClass( "open", open );
+
+		var gmUpd = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var plyUpd = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var pdUpd = GetCachedLocalPd( plyUpd );
+		bool aliveUpd = plyUpd is not null && plyUpd.Organism.IsValid() && plyUpd.Organism.Alive;
+		bool adminAllowedUpd = ZGameManager.IsAdminUiAllowed();
+		bool hasLegitShopUpd = (pdUpd?.Role == ZRole.Traitor && gmUpd?.ModeId == ZGameModeId.Homicide)
+			|| (gmUpd?.ModeId == ZGameModeId.Defense && pdUpd?.Role == ZRole.Commander);
+
+		if ( open && !_wasOpen )
+		{
+			_splashLine = SplashLines[Game.Random.Int( 0, SplashLines.Length - 1 )];
+			if ( gmUpd is not null ) _selectedSub = gmUpd.HomicideSubMode;
+			if ( !adminAllowedUpd )
+			{
+				int targetTab = (hasLegitShopUpd && aliveUpd) ? 1 : 3;
+				if ( _tab == 3 && targetTab != 3 ) CleanupPreviewScene();
+				_tab = targetTab;
+			}
+			SfxClick();
+		}
+		if ( open && !IsTabVisible( _tab, adminAllowedUpd, hasLegitShopUpd ) )
+		{
+			if ( _tab == 3 ) CleanupPreviewScene();
+			_tab = hasLegitShopUpd ? 1 : 3;
+		}
+		if ( open && !_appInit )
+		{
+			LoadAppearanceDraft();
+			_appInit = true;
+		}
+		else if ( !open && _wasOpen )
+		{
+			BlurEntries();
+			ZKeybinds.CancelCapture();
+			CleanupPreviewScene();
+			_appInit = false;
+		}
+
+		if ( open && adminAllowedUpd && _tab == 6 && Time.Now >= _nextBotCountAt )
+		{
+			_nextBotCountAt = Time.Now + 0.5f;
+			int bots = 0;
+			foreach ( var x in ZPlayerData.All() )
+				if ( x.IsBot ) bots++;
+			_cachedBotCount = bots;
+		}
+
+		// #435 #8: Reset grid scroll whenever search queries change so filtered lists never appear blank
+		if ( _shopSearch != _lastShopSearch ) { _lastShopSearch = _shopSearch ?? ""; ResetScroll( _shopGridRef ); }
+		if ( _search != _lastArsenalSearch ) { _lastArsenalSearch = _search ?? ""; ResetScroll( _arsenalGridRef ); }
+		if ( _mapSearch != _lastMapSearch ) { _lastMapSearch = _mapSearch ?? ""; ResetScroll( _mapGridRef ); }
+
+		UpdateAppearancePreview( Math.Clamp( Time.Delta, 0.001f, 0.1f ) );
+		_wasOpen = open;
+	}
+
+	protected override int BuildHash()
+	{
+		if ( !ZPlayer.GameMenuOpen ) return 0;
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var p = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var pd = GetCachedLocalPd( p );
+		bool pOrg = p is not null && p.Organism.IsValid();
+		int invRev = p is not null && p.Inventory.IsValid() ? p.Inventory.Revision : 0;
+		bool adminAllowedHash = ZGameManager.IsAdminUiAllowed();
+		int botCount = (adminAllowedHash && _tab == 6) ? _cachedBotCount : 0;
+		var h1 = HashCode.Combine( true, adminAllowedHash, _tab, _selectedSub, _shopGroup, _shopSearch, _arsenalCat, HashCode.Combine( _arsenalAttSlot, _search ) );
+		var h2 = HashCode.Combine( _mapSearch, _mapPrefix, _guideRu, _rpNameDraft, _modelKey, _genderFilter, _jacketKey, _pantsKey );
+		var h3 = HashCode.Combine( _bootsKey, _accCat, _facemapIdx, _gloveIdx, _hatAcc, _faceAcc, _bodyAcc, _prevZoom );
+		var h4 = HashCode.Combine( _colorR, _colorG, _colorB, _presetNameDraft, _presetNames.Count, ZGModContent.IndexGeneration, HashCode.Combine( ZMapLoader.IsLoadingMap, ZMapLoader.WorkshopCatalogVersion, ZMapLoader.IsSearchingWorkshopMaps ), gm?.RtvActive );
+		bool buyClosed = gm is null || !gm.IsBuyWindowOpen;
+		int buySecLeft = gm is not null ? Math.Max( 0, (int)MathF.Ceiling( gm.BuySecondsRemaining ) ) : 0;
+		bool inBuyZone = p is not null && p.IsInBuyZone( gm );
+		var h5 = HashCode.Combine( gm?.ModeId, gm?.NextModeId, gm?.State, gm?.CurrentMapName, gm?.TimeOfDay, gm?.AmbientTemperature, gm?.CommanderPoints, HashCode.Combine( botCount, buyClosed, buySecLeft, inBuyZone, gm?.HomicideSubMode, gm?.DefenseSubMode ) );
+		var h6 = HashCode.Combine( pd?.Money, pd?.Role, pd?.Experience, pd?.IsSpectator, pd?.RadioChannelTenths, pd?.RadioEnabled, pOrg && p.Organism.Alive, pOrg && p.Organism.GodMode );
+		var h7 = HashCode.Combine( invRev, ZConVars.PhysBullets, ZConVars.InfStamina, ZConVars.HungerSystem, ZConVars.TemperatureSystem, ZConVars.EnforceSlings, ZConVars.ShootTinnitus, ZConVars.DynamicMusic );
+		var h8 = HashCode.Combine( ZConVars.AssistDot, ZConVars.GoProMode, ZConVars.ShowHints, ZConVars.FastSwitch, (int)(ZConVars.MusicVolume * 100f), (int)ZConVars.Fov, (int)(ZConVars.ZoomSensitivity * 100f), (int)(ZConVars.GunshotVolume * 100f) );
+		var h9 = HashCode.Combine( ZConVars.QuietShots, ZConVars.CoolCamera, ZConVars.RealismCam, ZConVars.FirstPersonDeath, ZConVars.FirstPersonRagdoll, ZConVars.CshsFake, ZConVars.NoFovZoom, ZConVars.OldSights );
+		var h10 = HashCode.Combine( ZConVars.LeanCamMul, ZConVars.RagdollCombat, ZConVars.InertiaEnabled, ZConVars.DiveJump, ZConVars.FallOnSideLand, ZConVars.ShittyFake, ZConVars.GuiltEnabled, ZConVars.SandboxMusic );
+		int humanCountHash = (adminAllowedHash && _tab == 6) ? ZPlayerData.All().Count( x => !x.IsBot ) : 0;
+		var h11 = HashCode.Combine(
+			HashCode.Combine( ZConVars.GunOriginX, ZConVars.GunOriginY, ZConVars.GunOriginZ ),
+			ZBotController.SandboxCombat, ZBotController.BotsPacified,
+			HashCode.Combine( ZConVars.FullRealismMode, ZConVars.ThirdPerson, ZConVars.AimToShoot, ZConVars.AllowJumpShoot, ZConVars.AutoBots, ZConVars.BotSkill, ZConVars.BotChat, ZConVars.BotSleepEmpty ),
+			HashCode.Combine( ZConVars.DebugOrganHitboxes, ZConVars.DebugBallistics, ZConVars.DebugHealth ),
+			HashCode.Combine( gm?.RtvVotersCount ?? 0, ZConVars.SpawnEditorEnabled, ZConVars.SpawnEditorKind, ZConVars.SpawnEditorFilterOnly, p?.IsNoclip ?? false ),
+			HashCode.Combine( gm?.RtvRequiredCount ?? 0, gm?.SyncedAdminsJson ?? "", gm?.SyncedOwnersJson ?? "", humanCountHash, HashCode.Combine( gm?.SyncedCustomSpawnsJson?.Length ?? 0, ZKeybinds.Revision, ZKeybinds.CapturingActionId, _bindCat, _bindSearch ) ) );
+		return HashCode.Combine( HashCode.Combine( h1, h2, h3, h4, h5, h6 ), HashCode.Combine( h7, h8, h9, h10, h11 ) );
+	}
+}
+
+<root>
+	@if ( ZPlayer.GameMenuOpen )
+	{
+		var gm = ZGameManager.Current.IsValid() ? ZGameManager.Current : null;
+		var ply = ZPlayer.Local.IsValid() ? ZPlayer.Local : null;
+		var pd = GetCachedLocalPd( ply );
+		var inv = ply is not null && ply.Inventory.IsValid() ? ply.Inventory : null;
+		var org = ply is not null && ply.Organism.IsValid() ? ply.Organism : null;
+		bool alive = ply is not null && org is not null && org.Alive;
+		bool adminAllowed = ZGameManager.IsAdminUiAllowed();
+		bool isSuperAdmin = ZGameManager.IsLocalSuperAdmin();
+		bool isSandbox = adminAllowed && gm?.ModeId == ZGameModeId.Sandbox;
+		bool canAdmin = adminAllowed;
+		bool isTraitorShop = pd?.Role == ZRole.Traitor && gm?.ModeId == ZGameModeId.Homicide;
+		bool isBuyMode = gm?.ModeId is ZGameModeId.TDM or ZGameModeId.CStrike;
+		bool isCommanderShop = gm?.ModeId == ZGameModeId.Defense && pd?.Role == ZRole.Commander;
+		bool hasLegitShop = isTraitorShop || isCommanderShop;
+		// #441 & #548: Match ZGameManager.RequestRespawnRpc (Sandbox when adminAllowed, or Waiting)
+		bool canRespawn = !alive && (isSandbox || gm?.State == ZRoundState.Waiting);
+		var activeItem = inv?.ActiveItem;
+		var activeDef = inv?.ActiveDef;
+		if ( _tab == 4 && adminAllowed ) ZMapLoader.EnsureWorkshopMapsLoaded();
+		var workshopMaps = adminAllowed ? ZMapLoader.WorkshopMaps : Array.Empty<ZWorkshopMapInfo>();
+		string curMap = gm?.CurrentMapName ?? ZMapLoader.CurrentMapName ?? ZMapLoader.DefaultMapId;
+
+		<div class="gm-shell">
+			<div class="gm-header">
+				<div class="gh-left">
+					<div class="gh-brand-row">
+						<label class="gh-logo-z">Z</label>
+						<label class="gh-logo-rest">-CITY</label>
+					</div>
+					<label class="gh-sub">@($"{_splashLine} · {curMap}")</label>
+				</div>
+				<div class="gh-tabs">
+					@for ( int i = 0; i < Tabs.Length; i++ )
+					{
+						int idx = i;
+						if ( !IsTabVisible( idx, adminAllowed, hasLegitShop ) ) continue;
+						string tabLabel = (idx == 6 && !adminAllowed) ? "SETTINGS" : Tabs[idx];
+						<label class="gh-tab @(_tab == idx ? "active" : "")" onmouseover=@SfxHover onclick=@(() => SetTab( idx ))>@tabLabel</label>
+					}
+				</div>
+				<label class="gh-close" onmouseover=@SfxHover onclick=@Close>ESC</label>
+			</div>
+
+			<div class="gm-body">
+				@* TAB 0: MODES (ADMIN ONLY) *@
+				@if ( _tab == 0 && adminAllowed )
+				{
+					<div class="pane">
+						<div class="pane-bar">
+							<label class="pb-label">HOMICIDE SUBMODE:</label>
+							<div class="chip-row">
+								@foreach ( ZHomicideSubMode sub in Enum.GetValues<ZHomicideSubMode>() )
+								{
+									var s = sub;
+									<label class="chip @(_selectedSub == s ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _selectedSub = s; })>@ZMath.SubModeTitle( s )</label>
+								}
+							</div>
+							<div class="chip-row">
+								@if ( !canAdmin )
+								{
+									<label class="admin-tag">HOST / SANDBOX ONLY</label>
+								}
+								@if ( !isSandbox )
+								{
+									<label class="btn good @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestSetModeRpc( (int)ZGameModeId.Sandbox, (int)_selectedSub, true ); Close(); })>SANDBOX NOW</label>
+								}
+								<label class="btn danger @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestRestartRoundRpc(); Close(); })>RESTART ROUND</label>
+							</div>
+						</div>
+						<div class="pane-bar">
+							<label class="pb-label">DEFENSE SUBMODE:</label>
+							<div class="chip-row">
+								@foreach ( ZDefenseSubMode dsub in Enum.GetValues<ZDefenseSubMode>() )
+								{
+									var ds = dsub;
+									<label class="chip @(gm?.DefenseSubMode == ds ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestSetDefenseSubModeRpc( (int)ds ); })>@ds.ToString()</label>
+								}
+							</div>
+						</div>
+
+						<div class="mode-grid" @ref="_modeGridRef">
+							@foreach ( ZGameModeId mid in Enum.GetValues<ZGameModeId>() )
+							{
+								var m = mid;
+								bool cur = gm?.ModeId == m;
+								bool nxt = gm?.NextModeId == m;
+								<div class="mode-card @(cur ? "active" : "")">
+									<div class="mc-top">
+										<label class="mc-title">@ZMath.GameModeTitle( m )</label>
+										@if ( cur ) { <label class="mc-tag cur">ACTIVE</label> }
+										else if ( nxt ) { <label class="mc-tag nxt">NEXT</label> }
+									</div>
+									<label class="mc-desc">@ModeDesc( m )</label>
+									<div class="mc-acts">
+										<label class="btn good sm @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestSetModeRpc( (int)m, (int)_selectedSub, true ); Close(); })>START NOW</label>
+										<label class="btn sm @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestSetModeRpc( (int)m, (int)_selectedSub, false ); })>QUEUE NEXT</label>
+									</div>
+								</div>
+							}
+						</div>
+					</div>
+				}
+
+				@* TAB 1: SHOP (TRAITOR / DEFENSE COMMANDER / SANDBOX; TDM & CSTRIKE USE STANDALONE BUY MENU [B]/[O]) *@
+				else if ( _tab == 1 && (adminAllowed || hasLegitShop) )
+				{
+					bool commanderOnly = isCommanderShop && !isBuyMode && !isTraitorShop && !isSandbox;
+					bool tdmCsRedirect = isBuyMode && !isSandbox && !isTraitorShop;
+					bool canOpenStandaloneBuy = tdmCsRedirect && alive && gm is not null && gm.IsBuyWindowOpen && ply.IsInBuyZone( gm );
+					var shopTabs = isSandbox ? ShopGroupsSandbox : ShopGroups;
+					if ( !isSandbox && _shopGroup == "Traitor" ) _shopGroup = "All";
+					var shopList = new List<ZShopEntry>();
+					if ( !commanderOnly && !tdmCsRedirect )
+					{
+						foreach ( var e in ZShopDatabase.Entries )
+						{
+							if ( e is null ) continue;
+							if ( isTraitorShop && !e.TraitorOnly ) continue;
+							if ( !isTraitorShop && !isSandbox && e.TraitorOnly ) continue;
+							if ( !isTraitorShop && !isSandbox && e.TeamFilter.HasValue && pd is not null && pd.Team != ZTeam.None && pd.Team != e.TeamFilter.Value ) continue;
+							if ( !isTraitorShop && _shopGroup != "All" && e.Group != _shopGroup ) continue;
+							if ( !string.IsNullOrWhiteSpace( _shopSearch )
+								&& !(e.Name?.Contains( _shopSearch, StringComparison.OrdinalIgnoreCase ) ?? false)
+								&& !(e.Id?.Contains( _shopSearch, StringComparison.OrdinalIgnoreCase ) ?? false)
+								&& !(e.Group?.Contains( _shopSearch, StringComparison.OrdinalIgnoreCase ) ?? false) ) continue;
+							shopList.Add( e );
+						}
+					}
+					<div class="pane">
+						<div class="pane-bar">
+							@if ( isTraitorShop ) { <label class="pb-title danger">@($"TRAITOR BLACK MARKET · {pd?.Money ?? 0} CREDITS")</label> }
+							else if ( commanderOnly ) { <label class="pb-title good">@($"COMMANDER SUPPLY DROPS · {gm?.CommanderPoints ?? 0} PTS")</label> }
+							else if ( tdmCsRedirect ) { <label class="pb-title @(canOpenStandaloneBuy ? "good" : "danger")">@($"TDM / CS BUY MENU · ${pd?.Money ?? 0}")</label> }
+							else if ( isSandbox ) { <label class="pb-title good">SANDBOX QUICK SHOP (FREE)</label> }
+							else { <label class="pb-title">SHOP UNAVAILABLE IN THIS MODE</label> }
+							<div class="pane-tools">
+								@if ( canOpenStandaloneBuy )
+								{
+									<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => { Close(); ZPlayer.BuyMenuOpen = true; })>OPEN BUY MENU [B / O]</label>
+								}
+								@if ( canRespawn )
+								{
+									<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestRespawnRpc(); Close(); })>RESPAWN</label>
+								}
+								@if ( !commanderOnly && !tdmCsRedirect )
+								{
+									<div class="search-box sm">
+										<TextEntry @ref="_shopSearchEntry" Value:bind=@_shopSearch Placeholder="Search shop weapons & armor..." />
+									</div>
+								}
+							</div>
+						</div>
+
+						@if ( tdmCsRedirect )
+						{
+							<div class="srv-section">
+								<label class="sec-h">STANDALONE TDM / COUNTER-STRIKE BUY MENU</label>
+								<label class="gl">
+									@(canOpenStandaloneBuy
+										? "Press [B] or [O] inside your spawn buy zone to open the Z-City Buy Menu."
+										: gm?.IsBuyWindowOpen != true
+											? "Buy time has ended for this round."
+											: "Return to your spawn buy zone to purchase weapons, attachments, armor & ammo.")
+								</label>
+							</div>
+						}
+
+						@if ( isCommanderShop && gm is not null )
+						{
+							<div class="cmd-strip">
+								<label class="pb-label">@($"COMMANDER SUPPLY DROPS ({gm.CommanderPoints} PTS):")</label>
+								<label class="btn good @(gm.CommanderPoints < 75 ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( gm.CommanderPoints < 75 ) { SfxDeny(); return; } SfxSupply(); gm.RequestCommanderSupplyRpc( 0 ); })>MEDKIT DROP (75)</label>
+								<label class="btn @(gm.CommanderPoints < 100 ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( gm.CommanderPoints < 100 ) { SfxDeny(); return; } SfxSupply(); gm.RequestCommanderSupplyRpc( 1 ); })>WEAPONS &amp; AMMO (100)</label>
+								<label class="btn @(gm.CommanderPoints < 120 ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( gm.CommanderPoints < 120 ) { SfxDeny(); return; } SfxSupply(); gm.RequestCommanderSupplyRpc( 2 ); })>ARMOR DROP (120)</label>
+								<label class="btn warn @(gm.CommanderPoints < 350 ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( gm.CommanderPoints < 350 ) { SfxDeny(); return; } SfxSupply(); gm.RequestCommanderSupplyRpc( 3 ); })>REINFORCEMENTS (350)</label>
+							</div>
+						}
+
+						@if ( !commanderOnly && !tdmCsRedirect && !isTraitorShop )
+						{
+							<div class="chip-row mb">
+								@foreach ( var g in shopTabs )
+								{
+									var grp = g;
+									<label class="chip @(_shopGroup == grp ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _shopGroup = grp; ResetScroll( _shopGridRef ); })>@grp</label>
+								}
+							</div>
+						}
+
+						@if ( !commanderOnly && !tdmCsRedirect )
+						{
+							<div class="item-grid" @ref="_shopGridRef">
+								@foreach ( var e in shopList )
+								{
+									var entry = e;
+									string priceTxt = isSandbox ? "FREE" : entry.TraitorOnly ? $"{entry.Price} CR" : $"${entry.Price}";
+									bool canAfford = isSandbox || (pd?.Money ?? 0) >= entry.Price;
+									bool canBuy = alive && (isSandbox || (entry.TraitorOnly && isTraitorShop));
+									bool isAmmo = entry.Kind == "ammo";
+									string ico = entry.Kind == "armor" ? ZGModContent.ResolveArmorIcon( entry.Id )
+										: entry.Kind == "weapon" ? ZGModContent.ResolveWeaponIcon( entry.Id )
+										: ResolveAmmoCaliberIcon( entry.Id );
+									<div class="shop-card @(!canBuy || !canAfford ? "dim" : "") @(entry.Kind == "armor" ? "armor" : "") @(isAmmo ? "ammo" : "") @(entry.TraitorOnly ? "traitor" : "")"
+										 onmouseover=@SfxHover
+										 onclick=@(() =>
+										 {
+											 if ( !canBuy || !canAfford ) { SfxDeny(); return; }
+											 SfxBuy();
+											 gm?.RequestBuyShopItemRpc( entry.Id );
+										 })>
+										@if ( isAmmo )
+										{
+											<div class="sc-icon ammo-ico" style="@(string.IsNullOrEmpty( ico ) ? "background-image: none;" : $"background-image: url('{ico}');")">
+												<label class="ammo-badge">@($"+{Math.Max( 1, entry.Amount )}")</label>
+											</div>
+										}
+										else
+										{
+											<div class="sc-icon @(string.IsNullOrEmpty( ico ) ? "empty" : "")" style="@(string.IsNullOrEmpty( ico ) ? "background-image: none;" : $"background-image: url('{ico}');")"></div>
+										}
+										<label class="sc-name">@entry.Name</label>
+										<div class="sc-foot">
+											<label class="sc-grp">@entry.Group</label>
+											<label class="sc-price @(canAfford ? "" : "no")">@priceTxt</label>
+										</div>
+									</div>
+								}
+								@if ( shopList.Count == 0 )
+								{
+									<label class="empty-note">No shop items match your filter.</label>
+								}
+							</div>
+						}
+					</div>
+				}
+
+				@* TAB 2: FULL ADMIN SPAWN ARSENAL (ADMIN ONLY; TDM / CS BUY MENU LIVES IN STANDALONE ZBuyMenu [B]/[O]) *@
+				else if ( _tab == 2 && adminAllowed )
+				{
+					int shownCount = 0;
+					bool hasNonIronOptic = activeItem is not null && (activeItem.HasOptic || (!string.IsNullOrEmpty( activeItem.OpticId ) && !activeItem.OpticId.StartsWith( "ironsight", StringComparison.OrdinalIgnoreCase )));
+					<div class="pane">
+						<div class="pane-bar">
+							<div class="search-box">
+								<TextEntry @ref="_arsenalSearchEntry" Value:bind=@_search Placeholder=@($"Search {ZWeaponDatabase.All.Count} weapons, armor, {ZAmmoDatabase.ByName.Count} calibers...") />
+							</div>
+							<div class="pane-tools">
+								@if ( isBuyMode && alive && gm is not null && gm.IsBuyWindowOpen && ply.IsInBuyZone( gm ) )
+								{
+									<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => { Close(); ZPlayer.BuyMenuOpen = true; })>BUY MENU [B / O]</label>
+								}
+								@if ( !canAdmin )
+								{
+									<label class="admin-tag">HOST / SANDBOX ONLY</label>
+								}
+								@if ( canRespawn )
+								{
+									<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestRespawnRpc(); Close(); })>RESPAWN TO EQUIP</label>
+								}
+								@if ( alive )
+								{
+									<label class="btn good sm @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxBuy(); gm?.RequestAdminAmmoRpc( "", 180 ); })>REFILL AMMO</label>
+								}
+							</div>
+							@if ( alive && activeDef is { IsFirearm: true } && activeItem is not null )
+							{
+								bool hasMountedLaser = activeItem.HasLaser || !string.IsNullOrEmpty( activeItem.LaserId );
+								<div class="att-row">
+									<label class="pb-label">EFT ATTS:</label>
+									<label class="chip @(activeItem.Suppressed ? "active" : "") @(!canAdmin && !activeItem.Suppressed ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin && !activeItem.Suppressed ) { SfxDeny(); return; } SfxClick(); ply.RequestToggleAttachmentRpc( 0 ); })>SUPP</label>
+									<label class="chip @(hasNonIronOptic ? "active" : "") @(!canAdmin && !hasNonIronOptic ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin && !hasNonIronOptic ) { SfxDeny(); return; } SfxClick(); ply.RequestToggleAttachmentRpc( 1 ); })>OPTIC</label>
+									<label class="chip @(activeItem.LaserToggle != 0 ? "active" : "") @(!canAdmin && !hasMountedLaser ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin && !hasMountedLaser ) { SfxDeny(); return; } SfxClick(); ply.RequestToggleAttachmentRpc( 2 ); })>@ArsenalLaserLabel( activeItem )</label>
+									<label class="chip @(activeItem.HasGrip ? "active" : "") @(!canAdmin && !activeItem.HasGrip ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin && !activeItem.HasGrip ) { SfxDeny(); return; } SfxClick(); ply.RequestToggleAttachmentRpc( 3 ); })>GRIP</label>
+									<label class="chip @(_arsenalAttSlot == "sight" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _arsenalAttSlot = _arsenalAttSlot == "sight" ? "" : "sight"; })>OPTICS ▾</label>
+									<label class="chip @(_arsenalAttSlot == "iron" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _arsenalAttSlot = _arsenalAttSlot == "iron" ? "" : "iron"; })>IRONS ▾</label>
+									<label class="chip @(_arsenalAttSlot == "barrel" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _arsenalAttSlot = _arsenalAttSlot == "barrel" ? "" : "barrel"; })>BARREL ▾</label>
+									<label class="chip @(_arsenalAttSlot == "grip" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _arsenalAttSlot = _arsenalAttSlot == "grip" ? "" : "grip"; })>GRIP ▾</label>
+									<label class="chip @(_arsenalAttSlot == "underbarrel" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _arsenalAttSlot = _arsenalAttSlot == "underbarrel" ? "" : "underbarrel"; })>LASER ▾</label>
+								</div>
+							}
+						</div>
+
+						@if ( alive && !string.IsNullOrEmpty( _arsenalAttSlot ) && activeDef is { IsFirearm: true } )
+						{
+							string realSlot = _arsenalAttSlot == "iron" ? "sight" : _arsenalAttSlot;
+							string clearId = realSlot switch { "sight" => "clear_sight", "barrel" => "clear_barrel", "grip" => "clear_grip", _ => "clear_laser" };
+							var attMatches = ZGModCatalog.Attachments.Values
+								.Where( a => a.Slot == realSlot && (
+									_arsenalAttSlot == "iron" ? a.Id.StartsWith( "ironsight", StringComparison.OrdinalIgnoreCase )
+									: _arsenalAttSlot == "sight" ? !a.Id.StartsWith( "ironsight", StringComparison.OrdinalIgnoreCase )
+									: true ) )
+								.OrderByDescending( a => IsAttachmentCompatible( activeDef, a ) )
+								.ThenBy( a => a.Name );
+							<div class="att-picker mb">
+								<label class="chip" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ply.RequestEquipAttachmentRpc( clearId ); })>✕ NONE</label>
+								@foreach ( var att in attMatches )
+								{
+									var aid = att.Id;
+									string attIco = ZGModContent.ResolvePath( att.Icon );
+									bool eq = activeItem?.OpticId == aid || activeItem?.BarrelId == aid || activeItem?.GripId == aid || activeItem?.LaserId == aid;
+									bool compat = IsAttachmentCompatible( activeDef, att );
+									bool canEquip = canAdmin && compat;
+									<div class="chip att-chip @(eq ? "active" : "") @(!canEquip ? "incompat" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canEquip ) { SfxDeny(); return; } SfxClick(); ply.RequestEquipAttachmentRpc( aid ); })>
+										@if ( !string.IsNullOrEmpty( attIco ) )
+										{
+											<div class="att-ico" style="background-image: url('@attIco');"></div>
+										}
+										<label>@att.Name</label>
+										@if ( !string.IsNullOrEmpty( att.MountType ) )
+										{
+											<label class="att-mnt">@att.MountType</label>
+										}
+									</div>
+								}
+							</div>
+						}
+
+						<div class="chip-row mb">
+							@foreach ( var c in ArsenalCats )
+							{
+								var cat = c;
+								<label class="chip @(_arsenalCat == cat ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _arsenalCat = cat; ResetScroll( _arsenalGridRef ); })>@cat</label>
+							}
+						</div>
+
+						<div class="item-grid" @ref="_arsenalGridRef">
+							@if ( _arsenalCat == "AMMO" || (_arsenalCat == "All" && !string.IsNullOrWhiteSpace( _search )) )
+							{
+								foreach ( var kv in ZAmmoDatabase.ByName.OrderBy( x => x.Key ) )
+								{
+									var ammoName = kv.Key;
+									var ammoDef = kv.Value;
+									if ( !string.IsNullOrWhiteSpace( _search ) && !ammoName.Contains( _search, StringComparison.OrdinalIgnoreCase ) ) continue;
+									shownCount++;
+									int giveAmt = ammoDef.NumPellets > 1 ? 24 : ammoDef.Damage >= 90f ? 20 : 60;
+									string ammoIco = ResolveAmmoCaliberIcon( ammoName );
+									<div class="shop-card ammo @(!alive || !canAdmin ? "dim" : "")"
+										 onmouseover=@SfxHover
+										 onclick=@(() => { if ( !alive || !canAdmin ) { SfxDeny(); return; } SfxBuy(); gm?.RequestAdminAmmoRpc( ammoName, giveAmt ); })>
+										<div class="sc-icon ammo-ico" style="@(string.IsNullOrEmpty( ammoIco ) ? "background-image: none;" : $"background-image: url('{ammoIco}');")">
+											<label class="ammo-badge">@($"+{giveAmt}")</label>
+										</div>
+										<label class="sc-name">@ammoName</label>
+										<div class="sc-foot">
+											<label class="sc-grp">@($"DMG {ammoDef.Damage:F0} · PEN {ammoDef.Penetration:F0}")</label>
+											<label class="sc-price">GIVE</label>
+										</div>
+									</div>
+								}
+							}
+							@if ( _arsenalCat == "ARMOR" || _arsenalCat == "All" )
+							{
+								foreach ( var a in ZArmorDatabase.All )
+								{
+									if ( a is null ) continue;
+									if ( !string.IsNullOrWhiteSpace( _search ) && !(a.Name?.Contains( _search, StringComparison.OrdinalIgnoreCase ) ?? false) && !(a.Id?.Contains( _search, StringComparison.OrdinalIgnoreCase ) ?? false) ) continue;
+									shownCount++;
+									var armorId = a.Id;
+									string aIco = ZGModContent.ResolveArmorIcon( armorId );
+									<div class="shop-card armor @(!alive || !canAdmin ? "dim" : "")"
+										 onmouseover=@SfxHover
+										 onclick=@(() => { if ( !alive || !canAdmin ) { SfxDeny(); return; } SfxBuy(); gm?.RequestAdminArmorRpc( armorId ); })>
+										<div class="sc-icon @(string.IsNullOrEmpty( aIco ) ? "empty" : "")" style="@(string.IsNullOrEmpty( aIco ) ? "background-image: none;" : $"background-image: url('{aIco}');")"></div>
+										<label class="sc-name">@a.Name</label>
+										<div class="sc-foot">
+											<label class="sc-grp">@($"ARMOR · {a.Slot}")</label>
+											<label class="sc-price">@($"P:{a.Protection:F0}")</label>
+										</div>
+									</div>
+								}
+							}
+							@if ( _arsenalCat != "ARMOR" && _arsenalCat != "AMMO" )
+							{
+								foreach ( var w in ZWeaponDatabase.All )
+								{
+									if ( w is null || w.Id == "weapon_hands_sh" ) continue;
+									bool catOk = _arsenalCat == "All"
+										|| w.Category.ToString() == _arsenalCat
+										|| (_arsenalCat == "Melee" && w.Category == ZWeaponCategory.Hands);
+									if ( !catOk ) continue;
+									if ( !string.IsNullOrWhiteSpace( _search ) && !(w.Name?.Contains( _search, StringComparison.OrdinalIgnoreCase ) ?? false) && !(w.Id?.Contains( _search, StringComparison.OrdinalIgnoreCase ) ?? false) && !(w.AmmoType?.Contains( _search, StringComparison.OrdinalIgnoreCase ) ?? false) ) continue;
+									shownCount++;
+									var wid = w.Id;
+									string wIco = ZGModContent.ResolveWeaponIcon( wid );
+									<div class="shop-card @(!alive || !canAdmin ? "dim" : "")"
+										 onmouseover=@SfxHover
+										 onclick=@(() => { if ( !alive || !canAdmin ) { SfxDeny(); return; } SfxBuy(); gm?.RequestAdminGiveRpc( wid ); })>
+										<div class="sc-icon @(string.IsNullOrEmpty( wIco ) ? "empty" : "")" style="@(string.IsNullOrEmpty( wIco ) ? "background-image: none;" : $"background-image: url('{wIco}');")"></div>
+										<label class="sc-name">@w.Name</label>
+										<div class="sc-foot">
+											<label class="sc-grp">@(w.IsFirearm ? $"{w.Category} · {w.AmmoType}" : w.Category.ToString())</label>
+											<label class="sc-price">@(w.IsFirearm ? $"{w.ClipSize}r" : "GIVE")</label>
+										</div>
+									</div>
+								}
+							}
+							@if ( shownCount == 0 )
+							{
+								<label class="empty-note">No weapons, armor, or ammo match your search.</label>
+							}
+						</div>
+					</div>
+				}
+
+				@* TAB 3: FULL Z-CITY APPEARANCE EDITOR + LIVE 3D <ScenePanel> PREVIEW (#124 #5, #225 #3) *@
+				else if ( _tab == 3 )
+				{
+					var cit = ZGModCatalog.FindCitizen( _modelKey );
+					var clothKeys = cit.IsFemale ? ZGModCatalog.ClothesKeysFemale : ZGModCatalog.ClothesKeysMale;
+					string medalId = pd?.GetSkillMedalId() ?? "cu";
+					int xpBand = pd?.GetXpBand() ?? 1;
+					string medalTex = ZGModContent.ResolveAwardIcon( medalId );
+					string bandTex = ZGModContent.ResolveAwardIcon( xpBand.ToString() );
+					var filteredModels = ZGModCatalog.CitizenModels.Where( m =>
+						_genderFilter == "all" || (_genderFilter == "male" && !m.IsFemale) || (_genderFilter == "female" && m.IsFemale) ).ToList();
+					var accList = ZGModCatalog.Accessories.Values.Where( a => !a.DisallowInEditor && (
+						_accCat == "head" ? a.Placement is "head" or "ears"
+						: _accCat == "face" ? a.Placement == "face"
+						: a.Placement is "torso" or "spine") ).OrderBy( a => a.Name ).ToList();
+
+					<div class="app-layout">
+						@* LEFT: LIVE 3D PREVIEW + DRAG-ORBIT/WHEEL-ZOOM + XP CARD *@
+						<div class="app-left">
+							<div class="app-preview-box"
+								 onmouseover=@(() => _prevHovering = true)
+								 onmouseout=@(() => { _prevHovering = false; })
+								 onmousedown=@(() => { _prevDragging = true; _prevDragLastX = Mouse.Position.x; })
+								 onmouseup=@(() => { _prevDragging = false; })>
+								<ScenePanel @ref="_appPreview" class="app-scene" />
+								<label class="ap-caption">@($"{_modelKey} · {_rpNameDraft}")</label>
+							</div>
+							<div class="chip-row center">
+								<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _prevYawTarget -= 45f; })>◀ -45°</label>
+								<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayMountedUi( ZGModAssets.SndApplyIron, 0.45f, 1.1f, ZSounds.UiPress ); _prevYawTarget += 180f; })>FLIP 180°</label>
+								<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _prevYawTarget += 45f; })>+45° ▶</label>
+							</div>
+							<div class="chip-row center">
+								@foreach ( var z in new[] { ("all", "ALL"), ("head", "HEAD"), ("face", "FACE"), ("torso", "TORSO"), ("legs", "LEGS"), ("boots", "BOOTS"), ("hands", "HANDS") } )
+								{
+									var zk = z.Item1;
+									<label class="chip sm @(_prevZoom == zk ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _prevZoom = zk; _prevZoomOffset = 0f; })>@z.Item2</label>
+								}
+							</div>
+							<div class="xp-card">
+								<div class="xp-badges">
+									@if ( !string.IsNullOrEmpty( bandTex ) ) { <div class="xp-ico" style="background-image: url('@bandTex');"></div> }
+									@if ( !string.IsNullOrEmpty( medalTex ) ) { <div class="xp-ico medal" style="background-image: url('@medalTex');"></div> }
+								</div>
+								<div class="xp-stats">
+									<label class="xp-rank">@($"RANK {pd?.GetRankMedal() ?? "Cu"} · BAND {xpBand} · SKILL {pd?.Skill ?? 0f:F2}")</label>
+									<label class="xp-line">@($"XP: {pd?.Experience ?? 0} · K: {pd?.Kills ?? 0} · D: {pd?.Deaths ?? 0} · S: {pd?.Suicides ?? 0}")</label>
+								</div>
+							</div>
+						</div>
+
+						@* RIGHT: SCROLLABLE CUSTOMIZATION CONTROLS *@
+						<div class="app-right">
+							<div class="srv-section">
+								<label class="sec-h">IDENTITY &amp; RP NAME (2–25 CHARS)</label>
+								<div class="pane-bar">
+									<div class="search-box sm">
+										<TextEntry @ref="_rpNameEntry" Value:bind=@_rpNameDraft Placeholder="Enter RP Name (2-25 chars)" />
+									</div>
+									<div class="chip-row">
+										<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayMountedUi( "mount://gmod/sound/buttons/button14.wav.vsnd", 0.45f, 1f, ZSounds.UiPress ); _rpNameDraft = ZAppearanceDatabase.RandomRpName( cit.IsFemale ); })>RANDOM NAME</label>
+										<label class="btn sm warn" onmouseover=@SfxHover onclick=@RandomizeAllAppearance>RANDOMIZE ALL</label>
+										<label class="btn sm good" onmouseover=@SfxHover onclick=@SaveAndApplyAppearance>SAVE &amp; APPLY</label>
+									</div>
+								</div>
+							</div>
+
+							@{
+								int totalModels = ZGModCatalog.CitizenModels.Length;
+								int maleModels = ZGModCatalog.CitizenModels.Count( m => !m.IsFemale );
+								int femaleModels = totalModels - maleModels;
+							}
+							<div class="srv-section">
+								<div class="pane-bar">
+									<label class="sec-h">@($"CITIZEN MODEL ({filteredModels.Count})")</label>
+									<div class="chip-row">
+										<label class="chip @(_genderFilter == "all" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _genderFilter = "all"; })>@($"ALL ({totalModels})")</label>
+										<label class="chip @(_genderFilter == "male" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _genderFilter = "male"; })>@($"MALE ({maleModels})")</label>
+										<label class="chip @(_genderFilter == "female" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _genderFilter = "female"; })>@($"FEMALE ({femaleModels})")</label>
+									</div>
+								</div>
+								<div class="chip-row">
+									@foreach ( var cm in filteredModels )
+									{
+										var k = cm.Key;
+										<label class="chip @(_modelKey == k ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( false ); _modelKey = k; _facemapIdx = 0; if ( cm.IsFemale && _jacketKey == "worker" ) _jacketKey = "normal"; if ( cm.IsFemale && _pantsKey == "worker" ) _pantsKey = "normal"; if ( cm.IsFemale && _bootsKey == "worker" ) _bootsKey = "normal"; })>@k</label>
+									}
+								</div>
+							</div>
+
+							<div class="srv-section">
+								<label class="sec-h">JACKET · PANTS · BOOTS</label>
+								<div class="cloth-row">
+									<label class="pb-label">JACKET:</label>
+									<div class="chip-row">
+										@foreach ( var ck in clothKeys )
+										{
+											var k = ck;
+											<label class="chip @(_jacketKey == k ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( false ); _jacketKey = k; })>@k</label>
+										}
+									</div>
+								</div>
+								<div class="cloth-row">
+									<label class="pb-label">PANTS:</label>
+									<div class="chip-row">
+										@foreach ( var ck in clothKeys )
+										{
+											var k = ck;
+											<label class="chip @(_pantsKey == k ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( false ); _pantsKey = k; })>@k</label>
+										}
+									</div>
+								</div>
+								<div class="cloth-row">
+									<label class="pb-label">BOOTS:</label>
+									<div class="chip-row">
+										@foreach ( var ck in clothKeys )
+										{
+											var k = ck;
+											<label class="chip @(_bootsKey == k ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( false ); _bootsKey = k; })>@k</label>
+										}
+									</div>
+								</div>
+							</div>
+
+							<div class="srv-section">
+								<label class="sec-h">@($"FACEMAP (0..{cit.FaceCount}) & GLOVES")</label>
+								<div class="cloth-row">
+									<label class="pb-label">FACE:</label>
+									<div class="chip-row">
+										@for ( int fi = 0; fi <= cit.FaceCount; fi++ )
+										{
+											int f = fi;
+											<label class="chip @(_facemapIdx == f ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( false ); _facemapIdx = f; })>@(f == 0 ? "Default" : $"#{f}")</label>
+										}
+									</div>
+								</div>
+								<div class="cloth-row">
+									<label class="pb-label">GLOVES:</label>
+									<div class="chip-row">
+										@for ( int gi = 0; gi < ZGModCatalog.GloveNames.Length; gi++ )
+										{
+											int g = gi;
+											<label class="chip @(_gloveIdx == g ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( false ); _gloveIdx = g; })>@ZGModCatalog.GloveNames[g]</label>
+										}
+									</div>
+								</div>
+							</div>
+
+							<div class="srv-section">
+								<div class="pane-bar">
+									<label class="sec-h">PLAYER &amp; ACCESSORY COLOR</label>
+									<div class="swatch-preview" style="background-color: @((new Color( _colorR, _colorG, _colorB )).Hex);"></div>
+								</div>
+								<div class="chip-row">
+									@foreach ( var sw in ColorSwatches )
+									{
+										var s = sw;
+										bool activeCol = MathF.Abs( _colorR - s.R ) < 0.05f && MathF.Abs( _colorG - s.G ) < 0.05f && MathF.Abs( _colorB - s.B ) < 0.05f;
+										<div class="swatch @(activeCol ? "active" : "")" style="background-color: @((new Color( s.R, s.G, s.B )).Hex);"
+											 onmouseover=@SfxHover onclick=@(() => { SfxClick(); _colorR = s.R; _colorG = s.G; _colorB = s.B; })></div>
+									}
+								</div>
+							</div>
+
+							@{
+								string hatDisp = string.IsNullOrEmpty( _hatAcc ) ? "None" : (ZGModCatalog.GetAccessory( _hatAcc )?.Name ?? _hatAcc);
+								string faceDisp = string.IsNullOrEmpty( _faceAcc ) ? "None" : (ZGModCatalog.GetAccessory( _faceAcc )?.Name ?? _faceAcc);
+								string bodyDisp = string.IsNullOrEmpty( _bodyAcc ) ? "None" : (ZGModCatalog.GetAccessory( _bodyAcc )?.Name ?? _bodyAcc);
+							}
+							<div class="srv-section">
+								<div class="pane-bar">
+									<label class="sec-h">@($"ACCESSORIES (HAT: {hatDisp} · FACE: {faceDisp} · BODY: {bodyDisp})")</label>
+									<div class="chip-row">
+										<label class="chip @(_accCat == "head" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _accCat = "head"; })>HATS / EARS</label>
+										<label class="chip @(_accCat == "face" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _accCat = "face"; })>FACE / GLASSES</label>
+										<label class="chip @(_accCat == "body" ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _accCat = "body"; })>BODY / BACK</label>
+									</div>
+								</div>
+								<div class="chip-row acc-scroll">
+									<label class="chip" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( true ); if ( _accCat == "head" ) _hatAcc = ""; else if ( _accCat == "face" ) _faceAcc = ""; else _bodyAcc = ""; })>✕ NONE</label>
+									@foreach ( var acc in accList )
+									{
+										var id = acc.Id;
+										bool sel = _accCat == "head" ? _hatAcc == id : _accCat == "face" ? _faceAcc == id : _bodyAcc == id;
+										<label class="chip @(sel ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { ZMath.PlayAppearanceFoley( true ); if ( _accCat == "head" ) _hatAcc = id; else if ( _accCat == "face" ) _faceAcc = id; else _bodyAcc = id; })>@acc.Name</label>
+									}
+								</div>
+							</div>
+
+							<div class="srv-section">
+								<label class="sec-h">NAMED PRESETS</label>
+								<div class="pane-bar">
+									<div class="search-box sm">
+										<TextEntry @ref="_presetNameEntry" Value:bind=@_presetNameDraft Placeholder="Preset name..." />
+									</div>
+									<label class="btn sm good" onmouseover=@SfxHover onclick=@SaveAppearancePreset>SAVE PRESET</label>
+								</div>
+								@if ( _presetNames.Count > 0 )
+								{
+									<div class="chip-row">
+										@foreach ( var pn in _presetNames )
+										{
+											var pname = pn;
+											<div class="preset-pill">
+												<label class="pp-load" onmouseover=@SfxHover onclick=@(() => LoadAppearancePreset( pname ))>@pname</label>
+												<label class="pp-del" onclick=@(() => DeleteAppearancePreset( pname ))>✕</label>
+											</div>
+										}
+									</div>
+								}
+							</div>
+
+							<div class="srv-section">
+								<label class="sec-h">@($"WALKIE-TALKIE FREQUENCY (CURRENT: {pd?.RadioMhz ?? 88.6f:F1} MHz · {(pd?.RadioEnabled == true ? "ON" : "OFF")})")</label>
+								<div class="chip-row">
+									@foreach ( var freq in RadioPresets )
+									{
+										int f = freq;
+										<label class="chip @(pd?.RadioChannelTenths == f ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ply?.RequestSetRadioChannelRpc( f ); })>@($"{f / 10f:F1} MHz")</label>
+									}
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ply?.RequestToggleNvgOrRadioRpc(); })>TOGGLE RADIO / NVG</label>
+								</div>
+							</div>
+						</div>
+					</div>
+				}
+
+				@* TAB 4: MAPS (NATIVE S&BOX WORKSHOP MAPS VIA Game.ChangeSceneAsync) *@
+				else if ( _tab == 4 && adminAllowed )
+				{
+					bool loadingMap = ZMapLoader.IsLoadingMap;
+					string rawSearch = (_mapSearch ?? "").Trim();
+					bool directIdentTyped = ZMapLoader.IsWorkshopMapIdent( rawSearch );
+					var filteredMaps = workshopMaps.Where( m =>
+						m is not null
+						&& MatchesMapCategory( m, _mapPrefix )
+						&& (string.IsNullOrWhiteSpace( rawSearch )
+							|| m.Ident.Contains( rawSearch, StringComparison.OrdinalIgnoreCase )
+							|| m.Title.Contains( rawSearch, StringComparison.OrdinalIgnoreCase )
+							|| (m.WorkshopId > 0 && m.WorkshopId.ToString().Contains( rawSearch, StringComparison.OrdinalIgnoreCase ))) ).ToList();
+					int shownMaps = filteredMaps.Count;
+					var syncedCustomSpawns = ZCustomSpawnStore.GetSyncedClientSpawns();
+					var selMeta = ZCustomSpawnStore.GetMeta( ZConVars.SpawnEditorKind );
+					<div class="pane">
+						<div class="pane-bar">
+							<div class="search-box">
+								<TextEntry @ref="_mapSearchEntry" Value:bind=@_mapSearch Placeholder="Search maps or paste Workshop ID / URL (3819060209)..." />
+							</div>
+							<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); TriggerWorkshopMapSearch( rawSearch ); ResetScroll( _mapGridRef ); })>@(ZMapLoader.IsSearchingWorkshopMaps ? "SEARCHING..." : "SEARCH WORKSHOP")</label>
+							@if ( canAdmin && !loadingMap )
+							{
+								<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => OpenNativeMapBrowser( gm ))>S&amp;BOX MAP BROWSER</label>
+							}
+							@if ( directIdentTyped && canAdmin && !loadingMap )
+							{
+								<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestLoadMapRpc( rawSearch ); Close(); })>@($"LOAD {ZMapLoader.NormalizeMapNamePublic( rawSearch )}")</label>
+							}
+							<label class="pb-label">@(loadingMap ? $"LOADING {ZMapLoader.LoadingMapTarget}..." : $"CURRENT: {ZMapLoader.ResolveWorkshopTitle( curMap )} ({curMap}) · {shownMaps} MAPS")</label>
+							@if ( gm?.RtvActive == true )
+							{
+								<label class="btn warn" onmouseover=@SfxHover onclick=@(() => { SfxClick(); Close(); ZHud.ReopenRtvMenu(); })>REOPEN RTV MENU</label>
+							}
+							else if ( canAdmin )
+							{
+								<label class="btn warn" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestStartRtvRpc(); Close(); })>START RTV VOTE</label>
+							}
+							else
+							{
+								<label class="btn warn" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.SendChatMessageRpc( "!rtv", false ); })>@($"VOTE RTV ({gm?.RtvVotersCount ?? 0}/{Math.Max( 1, gm?.RtvRequiredCount ?? 1 )})")</label>
+							}
+						</div>
+
+						@* Simplified 3-Type Manual Spawn Point Editor & Noclip Bar (Admin Only) *@
+						<div class="srv-section" style="margin-bottom: 8px; padding: 8px 10px;">
+							<div class="pane-bar" style="margin-bottom: 6px;">
+								<label class="sec-h">@($"SPAWN EDITOR ({curMap} · {syncedCustomSpawns.Count} SAVED) · ACTIVE: {selMeta.ShortLabel.ToUpper()}")</label>
+								<div class="chip-row">
+									<label class="chip @(ply?.IsNoclip == true ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ply?.RequestToggleNoclipRpc(); })>@($"NOCLIP [P/F2]: {(ply?.IsNoclip == true ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.SpawnEditorEnabled ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.SetSpawnEditorEnabled( !ZConVars.SpawnEditorEnabled ); })>@($"3D MARKERS: {(ZConVars.SpawnEditorEnabled ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.SpawnEditorFilterOnly ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.SpawnEditorFilterOnly = !ZConVars.SpawnEditorFilterOnly; })>@($"ONLY SELECTED: {(ZConVars.SpawnEditorFilterOnly ? "ON" : "OFF")}")</label>
+									<label class="btn good sm @(!alive ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !alive || ply is null ) { SfxDeny(); return; } SfxClick(); ZConVars.SetSpawnEditorEnabled( true ); gm?.RequestAddCustomSpawnRpc( (int)ZConVars.SpawnEditorKind, ply.WorldPosition, ply.LocalEyeAngles.yaw ); })>+ PLACE AT FEET [F7]</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestUndoLastCustomSpawnRpc(); })>UNDO [F10]</label>
+									<label class="btn warn sm @(!alive ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !alive || ply is null ) { SfxDeny(); return; } SfxClick(); gm?.RequestRemoveNearestCustomSpawnRpc( ply.WorldPosition, ZConVars.SpawnEditorFilterOnly ? (int)ZConVars.SpawnEditorKind : -1 ); })>DEL NEAR [F8]</label>
+									<label class="btn danger sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestClearCustomSpawnsRpc( (int)ZConVars.SpawnEditorKind ); })>CLEAR TYPE</label>
+									<label class="btn danger sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestClearCustomSpawnsRpc( -1 ); })>CLEAR ALL</label>
+								</div>
+							</div>
+							<div class="chip-row" style="gap: 6px; flex-wrap: wrap; align-items: center;">
+								@foreach ( var meta in ZCustomSpawnStore.Catalog )
+								{
+									var mk = meta;
+									int cnt = syncedCustomSpawns.Count( r => ZCustomSpawnStore.NormalizeToSimpleKind( r.SpawnKind ) == mk.Kind );
+									bool sel = ZConVars.SpawnEditorKind == mk.Kind;
+									<label class="chip @(sel ? "active" : "")" style="border-left: 3px solid @mk.Color.Hex;" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ZConVars.SpawnEditorKind = mk.Kind; ZConVars.SetSpawnEditorEnabled( true ); })>@($"{mk.ShortLabel} ({cnt})")</label>
+								}
+								<label class="pb-label" style="margin-left: 6px;">Homicide = FFA/DM · Team 1 = T/Rioters/Suspects/Defenders · Team 2 = CT/Police/SWAT/Enemies</label>
+							</div>
+						</div>
+
+						<div class="chip-row mb">
+							@foreach ( var cat in MapCategories )
+							{
+								var ct = cat;
+								<label class="chip @(_mapPrefix == ct ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _mapPrefix = ct; ResetScroll( _mapGridRef ); })>@ct.ToUpper()</label>
+							}
+							@if ( !canAdmin )
+							{
+								<label class="admin-tag">DIRECT LOAD: HOST / SANDBOX ONLY</label>
+							}
+						</div>
+
+						<div class="item-grid" @ref="_mapGridRef">
+							@foreach ( var wm in filteredMaps )
+							{
+								var mapIdent = wm.Ident;
+								bool isCur = ZMapLoader.IsSameMap( curMap, mapIdent );
+								bool isDefaultMap = ZMapLoader.IsSameMap( mapIdent, ZMapLoader.DefaultMapId );
+								string thumb = wm.Thumb;
+								<div class="shop-card @(isCur ? "selected" : "") @(loadingMap || !canAdmin ? "dim" : "")"
+									 onmouseover=@SfxHover
+									 onclick=@(() => { if ( loadingMap || !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestLoadMapRpc( mapIdent ); Close(); })>
+									@if ( !string.IsNullOrEmpty( thumb ) )
+									{
+										<div class="sc-icon map-thumb" style="background-image: url('@thumb');"></div>
+									}
+									else
+									{
+										<div class="sc-icon map-fallback">
+											<label class="mf-tag">@wm.Category.ToUpper()</label>
+										</div>
+									}
+									<label class="sc-name">@(isDefaultMap ? $"★ #1 {wm.Title}" : wm.Title)</label>
+									<div class="sc-foot">
+										<label class="sc-grp">@(isDefaultMap ? $"DEFAULT · {mapIdent}" : mapIdent)</label>
+										<label class="sc-price">@(loadingMap ? "..." : isCur ? "ACTIVE" : "LOAD")</label>
+									</div>
+								</div>
+							}
+							@if ( shownMaps == 0 )
+							{
+								<label class="empty-note">No maps match — click SEARCH WORKSHOP, open S&amp;BOX MAP BROWSER, or paste any Workshop ID / org.mapname.</label>
+							}
+						</div>
+					</div>
+				}
+
+				@* TAB 5: BINDS (KEYBINDS & QUICK PRESETS) *@
+				else if ( _tab == 5 )
+				{
+					string bq = (_bindSearch ?? "").Trim().ToLowerInvariant();
+					var capId = ZKeybinds.CapturingActionId;
+					var capDef = ZKeybinds.GetDef( capId );
+					var shownBinds = ZKeybinds.Catalog.Where( d =>
+					{
+						if ( d.AdminOnly && !adminAllowed ) return false;
+						if ( _bindCat != "All" && !string.Equals( d.Category, _bindCat, StringComparison.OrdinalIgnoreCase ) ) return false;
+						if ( !string.IsNullOrEmpty( bq ) )
+						{
+							string kLbl = ZKeybinds.GetKeyLabel( d.Id ).ToLowerInvariant();
+							if ( !d.TitleEn.ToLowerInvariant().Contains( bq )
+								&& !d.TitleRu.ToLowerInvariant().Contains( bq )
+								&& !d.DescEn.ToLowerInvariant().Contains( bq )
+								&& !d.DescRu.ToLowerInvariant().Contains( bq )
+								&& !d.Id.ToLowerInvariant().Contains( bq )
+								&& !kLbl.Contains( bq ) )
+								return false;
+						}
+						return true;
+					} ).ToList();
+
+					<div class="pane">
+						<div class="pane-bar">
+							<div class="search-box sm">
+								<TextEntry @ref="_bindSearchEntry" Value:bind="@_bindSearch" Placeholder="@(_guideRu ? "Поиск бинда или клавиши..." : "Search action or key...")" />
+							</div>
+							<div class="chip-row">
+								<label class="chip @(_guideRu ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _guideRu = true; })>RU</label>
+								<label class="chip @(!_guideRu ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _guideRu = false; })>EN</label>
+								<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ZKeybinds.CancelCapture(); Game.Overlay.ShowBinds(); })>S&amp;BOX NATIVE BINDS</label>
+							</div>
+						</div>
+
+						<div class="pane-bar">
+							<div class="chip-row">
+								@foreach ( var bc in BindCategories )
+								{
+									if ( bc == "Admin" && !adminAllowed ) continue;
+									var cVal = bc;
+									string cLbl = bc switch
+									{
+										"All" => _guideRu ? "ВСЕ" : "ALL",
+										"Menus" => _guideRu ? "МЕНЮ" : "MENUS",
+										"Movement" => _guideRu ? "ДВИЖЕНИЕ" : "MOVEMENT",
+										"Combat" => _guideRu ? "БОЙ" : "COMBAT",
+										"Quick Actions" => _guideRu ? "БЫСТРЫЕ" : "QUICK",
+										"Engine" => _guideRu ? "ЯДРО (S&BOX)" : "CORE (S&BOX)",
+										"Admin" => _guideRu ? "АДМИН" : "ADMIN",
+										_ => bc.ToUpper()
+									};
+									<label class="chip @(_bindCat == cVal ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _bindCat = cVal; })>@cLbl</label>
+								}
+							</div>
+							<div class="chip-row">
+								<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZKeybinds.ApplySideMouseLeanPreset(); ZNotify.PushSystemChatLocal( _guideRu ? "Пресет применён: Q = Q-Menu, Mouse4/Mouse5 = наклоны." : "Preset applied: Q = Q-Menu, Mouse4/Mouse5 = Lean.", ZNotifyTone.Good ); })>@(_guideRu ? "ПРОФИ: MOUSE4/5 НАКЛОН" : "PRO LEAN: MOUSE4/5")</label>
+								<label class="btn warn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ZKeybinds.ResetAll(); ZNotify.PushSystemChatLocal( _guideRu ? "Все бинды сброшены (Q = Q-Menu, Z/C = наклоны)." : "All keybinds reset to defaults (Q = Q-Menu, Z/C = Lean).", ZNotifyTone.Good ); })>@(_guideRu ? "СБРОСИТЬ ВСЁ" : "RESET ALL")</label>
+							</div>
+						</div>
+
+						@if ( ZKeybinds.IsCapturing && capDef is not null )
+						{
+							<div class="bind-banner">
+								<label class="bb-txt">@(_guideRu ? $"НАЖМИТЕ КЛАВИШУ, КОМБО (ALT+G) ИЛИ КНОПКУ МЫШИ ДЛЯ «{capDef.TitleRu}» · ESC = ОТМЕНА" : $"PRESS ANY KEY, COMBO (ALT+G) OR MOUSE BUTTON FOR '{capDef.TitleEn}' · ESC = CANCEL")</label>
+								<label class="btn sm danger" onmouseover=@SfxHover onclick=@(() => { SfxClose(); ZKeybinds.CancelCapture(); })>@(_guideRu ? "ОТМЕНА" : "CANCEL")</label>
+							</div>
+						}
+
+						<div class="bind-list">
+							@{ string lastCat = ""; }
+							@foreach ( var bd in shownBinds )
+							{
+								var def = bd;
+								if ( !string.Equals( lastCat, def.Category, StringComparison.OrdinalIgnoreCase ) )
+								{
+									lastCat = def.Category;
+									string secLbl = lastCat switch
+									{
+										"Menus" => _guideRu ? "МЕНЮ И ИНТЕРФЕЙС" : "MENUS & INTERFACE",
+										"Movement" => _guideRu ? "ДВИЖЕНИЕ И НАКЛОНЫ" : "MOVEMENT & LEANING",
+										"Combat" => _guideRu ? "БОЙ И ОРУЖИЕ" : "COMBAT & WEAPONS",
+										"Quick Actions" => _guideRu ? "БЫСТРЫЕ ДЕЙСТВИЯ (ПО ЖЕЛАНИЮ)" : "QUICK ACTIONS (OPTIONAL)",
+										"Engine" => _guideRu ? "БАЗОВОЕ УПРАВЛЕНИЕ (РЕДАКТИРУЕТСЯ В S&BOX NATIVE BINDS)" : "CORE ENGINE BINDS (EDIT IN S&BOX NATIVE BINDS)",
+										"Admin" => _guideRu ? "АДМИНИСТРАТОР" : "ADMIN",
+										_ => lastCat.ToUpper()
+									};
+									<label class="bind-cat-h">@secLbl</label>
+								}
+
+								bool isCap = string.Equals( capId, def.Id, StringComparison.OrdinalIgnoreCase );
+								bool isCustom = !def.EngineManaged && ZKeybinds.HasOverride( def.Id );
+								string keyLbl = ZKeybinds.GetKeyLabel( def.Id );
+								bool isUnbound = keyLbl == "—";
+								var conflicts = ZKeybinds.GetConflicts( def.Id, _guideRu );
+								bool hasConflict = conflicts.Count > 0;
+
+								<div class="bind-row @(def.EngineManaged ? "engine" : "") @(hasConflict ? "has-conflict" : "")">
+									<div class="bind-info">
+										<div class="bind-title-row">
+											<label class="bind-title">@(_guideRu ? def.TitleRu : def.TitleEn)</label>
+											@if ( def.OtrubOnly )
+											{
+												<label class="bind-tag">@(_guideRu ? "ТОЛЬКО В ОТРУБЕ" : "OTRUB ONLY")</label>
+											}
+											@if ( hasConflict )
+											{
+												<label class="bind-conflict">@($"⚠ {(_guideRu ? "Совпадает с" : "Shared with")}: {string.Join( ", ", conflicts )}")</label>
+											}
+										</div>
+										<label class="bind-desc">@(_guideRu ? def.DescRu : def.DescEn)</label>
+									</div>
+									<div class="bind-acts">
+										@if ( def.EngineManaged )
+										{
+											<label class="bind-key engine">@keyLbl</label>
+											<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ZKeybinds.CancelCapture(); Game.Overlay.ShowBinds(); })>S&amp;BOX</label>
+										}
+										else
+										{
+											<label class="bind-key @(isCap ? "capturing" : "") @(isCustom ? "custom" : "") @(hasConflict ? "conflict" : "") @(isUnbound ? "unbound" : "")"
+												   onmouseover=@SfxHover
+												   onclick=@(() => { SfxClick(); if ( isCap ) ZKeybinds.CancelCapture(); else ZKeybinds.BeginCapture( def.Id ); })>
+												@(isCap ? (_guideRu ? "НАЖМИТЕ..." : "PRESS KEY...") : (isUnbound ? (_guideRu ? "НЕ ЗАДАНО" : "UNBOUND") : keyLbl))
+											</label>
+											<label class="btn sm danger @(isUnbound ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( isUnbound ) return; SfxClose(); ZKeybinds.Unbind( def.Id ); })>✕</label>
+											@if ( isCustom )
+											{
+												<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZKeybinds.ResetBind( def.Id ); })>↺</label>
+											}
+										}
+									</div>
+								</div>
+							}
+							@if ( shownBinds.Count == 0 )
+							{
+								<label class="empty-note">@(_guideRu ? "Ничего не найдено по фильтру." : "No binds match your search.")</label>
+							}
+						</div>
+
+						<label class="bind-foot">@(_guideRu ? "Консоль: zbind <клавиша> <действие> · zunbind <действие> · zbinds · zbind_reset" : "Console: zbind <key> <action> · zunbind <action> · zbinds · zbind_reset")</label>
+					</div>
+				}
+
+				@* TAB 6: SETTINGS (NORMAL RELEASE) / SERVER & SETTINGS (ADMIN) *@
+				else if ( _tab == 6 )
+				{
+					<div class="pane scroll">
+						@if ( !adminAllowed )
+						{
+							<div class="srv-section">
+								<label class="sec-h">MATCH &amp; SESSION</label>
+								<div class="pane-bar">
+									<label class="gl">@($"{(gm is not null ? ZMath.GameModeTitle( gm.ModeId ).ToUpper() : "Z-CITY")} · {curMap}{(gm is not null ? $" · {gm.State.ToString().ToUpper()}" : "")}")</label>
+									<div class="chip-row">
+										@if ( canRespawn )
+										{
+											<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestRespawnRpc(); Close(); })>RESPAWN</label>
+										}
+										@if ( gm?.RtvActive == true )
+										{
+											<label class="btn warn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); Close(); ZHud.ReopenRtvMenu(); })>REOPEN RTV VOTE</label>
+										}
+										else if ( gm is not null )
+										{
+											<label class="btn warn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm.SendChatMessageRpc( "!rtv", false ); })>@($"VOTE RTV ({gm.RtvVotersCount}/{Math.Max( 1, gm.RtvRequiredCount )})")</label>
+										}
+										<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestToggleSpectatorRpc(); })>@(pd?.IsSpectator == true ? "JOIN GAME" : "SPECTATE")</label>
+									</div>
+								</div>
+							</div>
+						}
+						else
+						{
+							<div class="srv-section">
+								<label class="sec-h">GARRY'S MOD WORKSHOP CONTENT</label>
+								<label class="gl">
+									@if ( ZGModContent.IsGModMounted )
+									{
+										@($"MOUNTED · GMod={ZGModContent.IsGModMounted} · CS:S={ZGModContent.IsCssMounted} · HL2={ZGModContent.IsHl2Mounted} · {ZGModContent.ResolvedModelCount}/{ZGModAssets.Weapons.Count} weapon models · {ZArmorDatabase.All.Count} armor models · {ZGModCatalog.Accessories.Count} accessories · {ZGModCatalog.Attachments.Count} EFT attachments · {workshopMaps.Count} s&box Workshop maps")
+									}
+									else
+									{
+										@("GMod not detected — running with built-in s&box models & synthesized audio.")
+									}
+								</label>
+							</div>
+
+							<div class="srv-section">
+								<label class="sec-h">HOST / ADMIN TOOLS &amp; DEBUG OVERLAYS (PRIVATE — NEVER SHOWN TO PLAYERS)</label>
+								<div class="chip-row">
+									<label class="chip @(ply?.IsNoclip == true ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ply?.RequestToggleNoclipRpc(); })>@($"NOCLIP [P / F2]: {(ply?.IsNoclip == true ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.SpawnEditorEnabled ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.SetSpawnEditorEnabled( !ZConVars.SpawnEditorEnabled ); })>@($"SPAWN EDITOR: {(ZConVars.SpawnEditorEnabled ? "ON" : "OFF")}")</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); SetTab( 4 ); })>OPEN SPAWNS &amp; MAPS</label>
+									<label class="chip @(ZConVars.DebugOrganHitboxes ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.SetDebugOrganHitboxes( !ZConVars.DebugOrganHitboxes ); })>@($"ORGAN HITBOXES: {(ZConVars.DebugOrganHitboxes ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.DebugBallistics ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.SetDebugBallistics( !ZConVars.DebugBallistics ); })>@($"BULLET / MUZZLE DEBUG: {(ZConVars.DebugBallistics ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.DebugHealth ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.SetDebugHealth( !ZConVars.DebugHealth ); })>@($"HEALTH DEBUG: {(ZConVars.DebugHealth ? "ON" : "OFF")}")</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ZHostDebugOverlay.ClearTraces(); })>CLEAR BULLET TRAILS</label>
+								</div>
+							</div>
+
+							@if ( isSuperAdmin )
+							{
+								var humanPlayers = ZPlayerData.All().Where( x => x.IsValid() && !x.IsBot ).ToList();
+								<div class="srv-section">
+									<div class="pane-bar">
+										<label class="sec-h">@($"ADMIN PERMISSIONS ({humanPlayers.Count} PLAYERS · /admin <name> · /unadmin <name>)")</label>
+									</div>
+									@foreach ( var hp in humanPlayers )
+									{
+										ulong sid = hp.SteamId;
+										bool isHostOwner = ZGameManager.IsOwnerAdminSteamId( sid ) || (Connection.Host is not null && Connection.Host.SteamId == sid);
+										bool isGranted = ZGameManager.IsGrantedAdminSteamId( sid );
+										string roleBadge = isHostOwner ? "SUPERADMIN" : isGranted ? "ADMIN" : "PLAYER";
+										<div class="cloth-row">
+											<label class="gl">@($"{hp.DisplayName} [{sid}] · {roleBadge}")</label>
+											@if ( !isHostOwner && sid > 0 )
+											{
+												if ( isGranted )
+												{
+													<label class="btn sm danger" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestSetAdminRpc( sid, false ); })>REVOKE ADMIN</label>
+												}
+												else
+												{
+													<label class="btn sm good" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestSetAdminRpc( sid, true ); })>GRANT ADMIN</label>
+												}
+											}
+										</div>
+									}
+								</div>
+							}
+
+							<div class="srv-section">
+								<div class="pane-bar">
+									<label class="sec-h">@($"AI BOTS & MATCH (ACTIVE BOTS: {_cachedBotCount})")</label>
+									@if ( !canAdmin ) { <label class="admin-tag">HOST / SANDBOX ONLY</label> }
+								</div>
+								<div class="chip-row">
+									<label class="btn good @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAddBotsRpc( 1 ); })>+1 BOT</label>
+									<label class="btn good @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAddBotsRpc( 4 ); })>+4 BOTS</label>
+									<label class="btn danger @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestKickBotsRpc(); })>KICK ALL BOTS</label>
+									<label class="chip @(ZConVars.AutoBots > 0 ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "autobots" ); })>@($"BACKFILL: {(ZConVars.AutoBots > 0 ? ZConVars.AutoBots.ToString() : "OFF")}")</label>
+									<label class="chip active @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "botskill" ); })>@($"BOT SKILL: {Math.Clamp( ZConVars.BotSkill, 0.3f, 1.5f ):F2}x")</label>
+									<label class="chip @(!string.Equals( ZConVars.BotChat, "off", StringComparison.OrdinalIgnoreCase ) ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "botchat" ); })>@($"BOT CHAT: {(string.IsNullOrWhiteSpace( ZConVars.BotChat ) ? "RU" : ZConVars.BotChat.ToUpperInvariant())}")</label>
+									<label class="chip @(ZConVars.BotSleepEmpty ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "botsleepempty" ); })>@($"EMPTY SLEEP: {(ZConVars.BotSleepEmpty ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZBotController.SandboxCombat ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "sandboxcombat" ); })>@($"SANDBOX COMBAT: {(ZBotController.SandboxCombat ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZBotController.BotsPacified ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "botspacify" ); })>@($"PACIFY BOTS: {(ZBotController.BotsPacified ? "ON" : "OFF")}")</label>
+									<label class="btn @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestRestartRoundRpc(); })>RESTART ROUND</label>
+									<label class="btn warn @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestStartRtvRpc(); Close(); })>START RTV</label>
+									<label class="btn" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestToggleSpectatorRpc(); })>@(pd?.IsSpectator == true ? "JOIN GAME" : "SPECTATE")</label>
+								</div>
+							</div>
+
+							<div class="srv-section">
+								<label class="sec-h">TIME OF DAY &amp; LIGHTING</label>
+								<div class="chip-row">
+									@foreach ( ZTimeOfDay tod in Enum.GetValues<ZTimeOfDay>() )
+									{
+										var t = tod;
+										<label class="chip @(gm?.TimeOfDay == t ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestSetTimeOfDayRpc( (int)t ); })>@t.ToString()</label>
+									}
+								</div>
+							</div>
+
+							<div class="srv-section">
+								<label class="sec-h">@($"AMBIENT TEMPERATURE (CURRENT: {gm?.AmbientTemperature ?? 20f:F0}°C)")</label>
+								<div class="chip-row">
+									@foreach ( var tp in TempPresets )
+									{
+										float tempVal = tp.Temp;
+										bool activeTemp = MathF.Abs( (gm?.AmbientTemperature ?? 20f) - tempVal ) < 1f;
+										<label class="chip @(activeTemp ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestSetAmbientTempRpc( tempVal ); })>@tp.Label</label>
+									}
+								</div>
+							</div>
+						}
+
+						<div class="srv-section">
+							<label class="sec-h">CLIENT CAMERA, CONTROLS &amp; AUDIO</label>
+							<div class="chip-row mb">
+								<label class="chip @(ZConVars.FastSwitch ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.FastSwitch = !ZConVars.FastSwitch; })>@($"FAST SWITCH: {(ZConVars.FastSwitch ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.DynamicMusic ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.DynamicMusic = !ZConVars.DynamicMusic; })>@($"DYNAMIC MUSIC: {(ZConVars.DynamicMusic ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.QuietShots ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.QuietShots = !ZConVars.QuietShots; })>@($"QUIET SHOTS: {(ZConVars.QuietShots ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.AssistDot ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.AssistDot = !ZConVars.AssistDot; })>@($"ASSIST DOT: {(ZConVars.AssistDot ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.ShowHints ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.ShowHints = !ZConVars.ShowHints; })>@($"HUD HINTS: {(ZConVars.ShowHints ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.GoProMode ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.GoProMode = !ZConVars.GoProMode; })>@($"GOPRO CAM: {(ZConVars.GoProMode ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.CoolCamera ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.CoolCamera = !ZConVars.CoolCamera; })>@($"COOL CAMERA: {(ZConVars.CoolCamera ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.RealismCam ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.RealismCam = !ZConVars.RealismCam; })>@($"REALISM CAM: {(ZConVars.RealismCam ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.FirstPersonDeath ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.FirstPersonDeath = !ZConVars.FirstPersonDeath; })>@($"1P DEATH: {(ZConVars.FirstPersonDeath ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.FirstPersonRagdoll ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.FirstPersonRagdoll = !ZConVars.FirstPersonRagdoll; })>@($"1P RAGDOLL: {(ZConVars.FirstPersonRagdoll ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.CshsFake ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.CshsFake = !ZConVars.CshsFake; })>@($"C'sHS FAKE CAM: {(ZConVars.CshsFake ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.NoFovZoom ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.NoFovZoom = !ZConVars.NoFovZoom; })>@($"NO FOV ZOOM: {(ZConVars.NoFovZoom ? "ON" : "OFF")}")</label>
+								<label class="chip @(ZConVars.OldSights ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.OldSights = !ZConVars.OldSights; })>@($"OLD SIGHTS: {(ZConVars.OldSights ? "ON" : "OFF")}")</label>
+								@if ( adminAllowed )
+								{
+									<label class="chip @(ZConVars.ThirdPerson ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.ThirdPerson = !ZConVars.ThirdPerson; })>@($"THIRD PERSON: {(ZConVars.ThirdPerson ? "ON" : "OFF")}")</label>
+								}
+							</div>
+							<div class="cloth-row">
+								<label class="pb-label">MUSIC VOL:</label>
+								<div class="chip-row">
+									@foreach ( var vp in VolumePresets )
+									{
+										float v = vp;
+										bool sel = MathF.Abs( ZConVars.MusicVolume - v ) <= 0.06f;
+										<label class="chip @(sel ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.MusicVolume = v; })>@($"{(int)(v * 100)}%")</label>
+									}
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ZDynamicMusic.SkipTrack(); })>SKIP TRACK</label>
+								</div>
+							</div>
+							<div class="cloth-row">
+								<label class="pb-label">GUNSHOT VOL:</label>
+								<div class="chip-row">
+									@foreach ( var vp in VolumePresets )
+									{
+										float v = vp;
+										bool sel = MathF.Abs( ZConVars.GunshotVolume - v ) <= 0.06f;
+										<label class="chip @(sel ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.GunshotVolume = v; })>@($"{(int)(v * 100)}%")</label>
+									}
+								</div>
+							</div>
+							<div class="cloth-row">
+								<label class="pb-label">FOV:</label>
+								<div class="chip-row">
+									@foreach ( var fp in FovPresets )
+									{
+										float f = fp;
+										bool sel = MathF.Abs( ZConVars.Fov - f ) <= 2f;
+										<label class="chip @(sel ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.Fov = f; })>@($"{(int)f}°")</label>
+									}
+								</div>
+							</div>
+							<div class="cloth-row">
+								<label class="pb-label">ZOOM SENS:</label>
+								<div class="chip-row">
+									@foreach ( var zs in ZoomSensPresets )
+									{
+										float s = zs;
+										bool sel = MathF.Abs( ZConVars.ZoomSensitivity - s ) <= 0.08f;
+										<label class="chip @(sel ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.ZoomSensitivity = s; })>@($"{s:F2}x")</label>
+									}
+								</div>
+							</div>
+							<div class="cloth-row">
+								<label class="pb-label">LEAN CAM:</label>
+								<div class="chip-row">
+									@foreach ( var lm in LeanMulPresets )
+									{
+										int m = lm;
+										<label class="chip @(ZConVars.LeanCamMul == m ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.LeanCamMul = m; })>@($"{m}°")</label>
+									}
+								</div>
+							</div>
+							<div class="cloth-row">
+								<label class="pb-label">GUN OFFSET:</label>
+								<div class="chip-row">
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => StepGunOrigin( -0.5f, 0f, 0f ))>X-</label>
+									<label class="chip">@($"X:{ZConVars.GunOriginX:F1}")</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => StepGunOrigin( 0.5f, 0f, 0f ))>X+</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => StepGunOrigin( 0f, -0.5f, 0f ))>Y-</label>
+									<label class="chip">@($"Y:{ZConVars.GunOriginY:F1}")</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => StepGunOrigin( 0f, 0.5f, 0f ))>Y+</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => StepGunOrigin( 0f, 0f, -0.5f ))>Z-</label>
+									<label class="chip">@($"Z:{ZConVars.GunOriginZ:F1}")</label>
+									<label class="btn sm" onmouseover=@SfxHover onclick=@(() => StepGunOrigin( 0f, 0f, 0.5f ))>Z+</label>
+									<label class="btn sm warn" onmouseover=@SfxHover onclick=@(() => { SfxClick(); ZConVars.GunOriginX = ZConVars.GunOriginY = ZConVars.GunOriginZ = 0f; ZPlayer.GunOriginX = ZPlayer.GunOriginY = ZPlayer.GunOriginZ = 0f; })>RESET</label>
+								</div>
+							</div>
+						</div>
+
+						@if ( adminAllowed )
+						{
+							<div class="srv-section">
+								<div class="pane-bar">
+									<label class="sec-h">SERVER REALISM CONVARS</label>
+									@if ( !canAdmin ) { <label class="admin-tag">HOST / SANDBOX ONLY</label> }
+									else if ( !Networking.IsHost ) { <label class="admin-tag">EXTRA CONVARS: HOST ONLY</label> }
+								</div>
+								<div class="chip-row">
+									<label class="chip @(ZConVars.PhysBullets ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "physbullets" ); })>@($"PHYS BULLETS: {(ZConVars.PhysBullets ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.InfStamina ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "infstamina" ); })>@($"INF STAMINA: {(ZConVars.InfStamina ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.HungerSystem ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "hunger" ); })>@($"HUNGER: {(ZConVars.HungerSystem ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.TemperatureSystem ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "temp" ); })>@($"TEMPERATURE: {(ZConVars.TemperatureSystem ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.EnforceSlings ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "slings" ); })>@($"SLINGS: {(ZConVars.EnforceSlings ? "ON" : "OFF")}")</label>
+									<label class="chip @(ZConVars.ShootTinnitus ? "active" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestToggleConVarRpc( "tinnitus" ); })>@($"SHOOT TINNITUS: {(ZConVars.ShootTinnitus ? "ON" : "OFF")}")</label>
+									@if ( Networking.IsHost )
+									{
+										<label class="chip @(ZConVars.FullRealismMode ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.FullRealismMode = !ZConVars.FullRealismMode; })>@($"FULL REALISM: {(ZConVars.FullRealismMode ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.RagdollCombat ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.RagdollCombat = !ZConVars.RagdollCombat; })>@($"RAGDOLL COMBAT: {(ZConVars.RagdollCombat ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.InertiaEnabled ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.InertiaEnabled = !ZConVars.InertiaEnabled; })>@($"INERTIA: {(ZConVars.InertiaEnabled ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.DiveJump ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.DiveJump = !ZConVars.DiveJump; })>@($"DIVE JUMP: {(ZConVars.DiveJump ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.FallOnSideLand ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.FallOnSideLand = !ZConVars.FallOnSideLand; })>@($"FALL SIDE LAND: {(ZConVars.FallOnSideLand ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.ShittyFake ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.ShittyFake = !ZConVars.ShittyFake; })>@($"SHITTY FAKE: {(ZConVars.ShittyFake ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.GuiltEnabled ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.GuiltEnabled = !ZConVars.GuiltEnabled; })>@($"GUILT / KARMA: {(ZConVars.GuiltEnabled ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.SandboxMusic ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.SandboxMusic = !ZConVars.SandboxMusic; })>@($"SANDBOX MUSIC: {(ZConVars.SandboxMusic ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.AimToShoot > 0 ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.AimToShoot = ZConVars.AimToShoot > 0 ? 0 : 1; })>@($"AIM TO SHOOT: {(ZConVars.AimToShoot > 0 ? "ON" : "OFF")}")</label>
+										<label class="chip @(ZConVars.AllowJumpShoot ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxToggle(); ZConVars.AllowJumpShoot = !ZConVars.AllowJumpShoot; })>@($"JUMP SHOOT: {(ZConVars.AllowJumpShoot ? "ON" : "OFF")}")</label>
+									}
+								</div>
+							</div>
+
+							<div class="srv-section">
+								<div class="pane-bar">
+									<label class="sec-h">SANDBOX / ADMIN TOOLS</label>
+									@if ( !canAdmin ) { <label class="admin-tag">HOST / SANDBOX ONLY</label> }
+								</div>
+								<div class="chip-row mb">
+									@if ( canRespawn )
+									{
+										<label class="btn good" onmouseover=@SfxHover onclick=@(() => { SfxClick(); gm?.RequestRespawnRpc(); Close(); })>RESPAWN</label>
+									}
+									<label class="btn good @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAdminHealRpc(); })>FULL HEAL</label>
+									<label class="btn good @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxBuy(); gm?.RequestAdminAmmoRpc( "", 180 ); })>REFILL AMMO</label>
+									<label class="btn @(org?.GodMode == true ? "danger" : "") @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxToggle(); gm?.RequestAdminGodRpc(); })>@($"GOD MODE: {(org?.GodMode == true ? "ON" : "OFF")}")</label>
+									<label class="btn warn @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAdminHurtSelfRpc( 0 ); })>TEST BLEED</label>
+									<label class="btn danger @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAdminHurtSelfRpc( 1 ); })>TEST ARTERY</label>
+									<label class="btn warn @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAdminHurtSelfRpc( 2 ); })>TEST LEG FRACTURE</label>
+									<label class="btn warn @(!canAdmin ? "dim" : "")" onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAdminHurtSelfRpc( 3 ); })>TEST PNEUMOTHORAX</label>
+								</div>
+								<div class="chip-row">
+									<label class="pb-label">SET ROLE:</label>
+									@foreach ( var r in new[] { ZRole.Sandbox, ZRole.Innocent, ZRole.Gunman, ZRole.Traitor, ZRole.SWAT, ZRole.Police, ZRole.Terrorist, ZRole.Commander, ZRole.Stalker, ZRole.Combine } )
+									{
+										var roleVal = r;
+										<label class="btn sm @(roleVal is ZRole.Traitor or ZRole.Stalker or ZRole.Terrorist ? "danger" : "") @(!canAdmin ? "dim" : "")"
+											   onmouseover=@SfxHover onclick=@(() => { if ( !canAdmin ) { SfxDeny(); return; } SfxClick(); gm?.RequestAdminSetRoleRpc( (int)roleVal ); })>@roleVal.ToString().ToUpper()</label>
+									}
+								</div>
+							</div>
+						}
+					</div>
+				}
+
+				@* TAB 7: GUIDE (RU / EN) — live dynamic keybinds *@
+				else if ( _tab == 7 )
+				{
+					string kQ = ZKeybinds.GetKeyLabel( "RadialMenu" );
+					string kLL = ZKeybinds.GetKeyLabel( "LeanLeft" );
+					string kLR = ZKeybinds.GetKeyLabel( "LeanRight" );
+					string kFake = ZKeybinds.GetKeyLabel( "Fake" );
+					string kDrop = ZKeybinds.GetKeyLabel( "Drop" );
+					string kKick = ZKeybinds.GetKeyLabel( "View" );
+					string kFlash = ZKeybinds.GetKeyLabel( "Flashlight" );
+					string kRadio = ZKeybinds.GetKeyLabel( "Radio" );
+					string kFireMode = ZKeybinds.GetKeyLabel( "FireMode" );
+					string kBuy = ZKeybinds.GetKeyLabel( "BuyMenu" );
+					string kMag = ZKeybinds.GetKeyLabel( "CheckMag" );
+					string kReload = ZKeybinds.GetKeyLabel( "Reload" );
+					string kPos = ZKeybinds.GetKeyLabel( "Posture" );
+					string kBipod = ZKeybinds.GetKeyLabel( "Bipod" );
+					string kInsp = ZKeybinds.GetKeyLabel( "Inspect" );
+					string kZoom = ZKeybinds.GetKeyLabel( "Zoom" );
+					string kAltLook = ZKeybinds.GetKeyLabel( "AltLook" );
+					string kInv = ZKeybinds.GetKeyLabel( "Inventory" );
+					string kMenu = ZKeybinds.GetKeyLabel( "GameMenu" );
+					string kTraitor = ZKeybinds.GetKeyLabel( "TraitorPanel" );
+
+					<div class="pane scroll">
+						<div class="pane-bar mb">
+							<label class="sec-h">Z-CITY FIELD MANUAL</label>
+							<div class="chip-row">
+								<label class="btn good sm" onmouseover=@SfxHover onclick=@(() => SetTab( 5 ))>@(_guideRu ? "НАСТРОИТЬ БИНДЫ" : "OPEN BINDS")</label>
+								<label class="chip @(_guideRu ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _guideRu = true; })>РУССКИЙ</label>
+								<label class="chip @(!_guideRu ? "active" : "")" onmouseover=@SfxHover onclick=@(() => { SfxClick(); _guideRu = false; })>ENGLISH</label>
+							</div>
+						</div>
+
+						@if ( _guideRu )
+						{
+							<div class="guide-cols">
+								<div class="g-box">
+									<label class="sec-h">УПРАВЛЕНИЕ</label>
+									<label class="gl">WASD / Shift / Ctrl / Space / Alt — движение, бег, присед, прыжок, шаг</label>
+									<label class="gl">@($"{kLL} / {kLR} — наклоны (lean) из-за укрытий")</label>
+									<label class="gl">ЛКМ / ПКМ — стрельба / прицел (ADS). Shift в ADS — задержка дыхания</label>
+									<label class="gl">E+ЛКМ — удар прикладом · ПКМ+E (в рэгдолле ПКМ+Space) — второй прицел</label>
+									<label class="gl">@($"{kReload} — перезарядка / смена режима аптечки и пакета крови")</label>
+									<label class="gl">@($"Alt+{kReload} / {kMag} — проверка магазина · {kFireMode} — режим огня (в зоне закупки TDM/CS — Buy Menu; резерв: {kBuy})")</label>
+									<label class="gl">E — подобрать предмет, дверь (Alt+E тихо / Shift+E быстро), лут, бомба</label>
+									<label class="gl">@($"{kFake} — рэгдолл (fake): ЛКМ/ПКМ тянуться, Shift/Alt схватиться + W/S ползти, E — прицел/взгляд")</label>
+									<label class="gl">@($"{kKick} — удар ногой / выбить дверь · {kDrop} — выбросить · {kFlash} — фонарик / простить TK")</label>
+									<label class="gl">@($"{kRadio} — ПНВ / рация · {kTraitor} — панель предателя · !rtv — голосование за карту")</label>
+									<label class="gl">Alt+E (удерж.) — свернуть шею (Infiltrator) / обезоружить (Assassin)</label>
+									<label class="gl">@($"Alt+{kReload} по трупу — обмен маскировкой (Infiltrator) · Shift+E — осмотр (Doctor)")</label>
+									<label class="gl">@($"{kPos} — стойка оружия · {kBipod} — сошки/упор · {kInsp} — осмотр · {kZoom} — зум · {kAltLook} — свободный взгляд")</label>
+									<label class="gl">@($"{kQ} (удерж.) — Q-меню · {kInv} — тело и лут · {kMenu} — меню · Колесо — выбор оружия / кратность оптики")</label>
+								</div>
+								<div class="g-box">
+									<label class="sec-h">МЕДИЦИНА И ОРГАНИЗМ</label>
+									<label class="gl">• Обычное кровотечение — бинт (ЛКМ на себя, ПКМ на другого).</label>
+									<label class="gl">• Артериальное (фонтан) — ТОЛЬКО жгут (Tourniquet) или режим жгута в аптечке!</label>
+									<label class="gl">• Внутреннее кровотечение — транексамовая кислота (режим аптечки [@kReload]).</label>
+									<label class="gl">• Пневмоторакс (пробито лёгкое) — декомпрессионная игла (Needle).</label>
+									<label class="gl">• Потеря крови — пакет крови (совместимость групп! O- универсальна).</label>
+									<label class="gl">• Остановка сердца — адреналин или СЛР (руки: ПКМ+ЛКМ по телу).</label>
+									<label class="gl">• Осмотр пульса и ран — пустые руки, ПКМ+@kReload по телу или трупу.</label>
+									<label class="gl">• Боль / шок — обезболивающее, морфин, фентанил (передоз лечит Налоксон).</label>
+									<label class="gl">@($"• Вывих — вправить через [{kQ}] Q-меню. Если горите — [{kFake}] и катайтесь WASD.")</label>
+									<label class="gl">• CO-OP: мёртвые игроки могут вселиться в союзного бота-повстанца [E].</label>
+									<label class="gl">• Отруб (чёрный экран) — потеря сознания от боли, шока, крови или O2.</label>
+								</div>
+							</div>
+						}
+						else
+						{
+							<div class="guide-cols">
+								<div class="g-box">
+									<label class="sec-h">CONTROLS</label>
+									<label class="gl">WASD / Shift / Ctrl / Space / Alt — Move, sprint, crouch, jump, slow-walk</label>
+									<label class="gl">@($"{kLL} / {kLR} — Lean left / right around cover")</label>
+									<label class="gl">LMB / RMB — Fire / ADS. Hold Shift in ADS to hold breath</label>
+									<label class="gl">E+LMB — Buttstock bash · RMB+E (RMB+Space while faked) — Dual backup sight</label>
+									<label class="gl">@($"{kReload} — Reload / cycle medkit & bloodbag mode")</label>
+									<label class="gl">@($"Alt+{kReload} / {kMag} — Magazine check · {kFireMode} — Fire mode (or TDM/CS Buy Menu in Buy Zone; backup: {kBuy})")</label>
+									<label class="gl">E — Pick up, door (Alt+E stealth / Shift+E fast), loot, bomb</label>
+									<label class="gl">@($"{kFake} — Conscious ragdoll (\"fake\"): LMB/RMB reach, Shift/Alt grab + W/S pull, Hold E aim/look")</label>
+									<label class="gl">@($"{kKick} — Leg kick / curbstomp · {kDrop} — Drop · {kFlash} — Flashlight / forgive TK")</label>
+									<label class="gl">@($"{kRadio} — Toggle NVG / radio · {kTraitor} — Traitor panel · !rtv — Map vote")</label>
+									<label class="gl">Hold Alt+E — Neck snap (Infiltrator) / Disarm (Assassin)</label>
+									<label class="gl">@($"Alt+{kReload} corpse — Swap disguise (Infiltrator) · Shift+E — Inspect (Doctor)")</label>
+									<label class="gl">@($"{kPos} — Weapon posture · {kBipod} — Rest/bipod · {kInsp} — Inspect · {kZoom} — Focus zoom · {kAltLook} — Free look")</label>
+									<label class="gl">@($"Hold {kQ} — Q-menu · {kInv} — Body/Loot · {kMenu} — Menu · Scroll — Weapon select / Variable scope zoom")</label>
+								</div>
+								<div class="g-box">
+									<label class="sec-h">MEDICAL TRIAGE &amp; MODES</label>
+									<label class="gl">• Regular bleeding — Bandage (LMB self, RMB other).</label>
+									<label class="gl">• Arterial bleeding — Tourniquet (or Medkit tourniquet mode).</label>
+									<label class="gl">• Internal bleeding — Tranexamic acid (Medkit mode via [@kReload]).</label>
+									<label class="gl">• Pneumothorax (punctured lung) — Decompression Needle.</label>
+									<label class="gl">• Blood loss — Blood Bag (check ABO/Rh compatibility; O- is universal).</label>
+									<label class="gl">• Cardiac arrest — Epinephrine or CPR (Hands: RMB+LMB on body).</label>
+									<label class="gl">• Check pulse &amp; wounds — Hands: RMB+@kReload on body or corpse.</label>
+									<label class="gl">• Pain &amp; shock — Painkillers, Morphine, Fentanyl (reverse OD with Naloxone).</label>
+									<label class="gl">@($"• Dislocation — Set via [{kQ}] Q-menu. On fire? Press [{kFake}] and roll with WASD.")</label>
+									<label class="gl">• CO-OP: dead players press [E] near a live Rebel bot to possess them (3/round).</label>
+									<label class="gl">• Black screen (Otrub) — Unconscious from shock, low blood, or hypoxia.</label>
+								</div>
+							</div>
+						}
+					</div>
+				}
+			</div>
+		</div>
+	}
+</root>

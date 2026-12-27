@@ -1,0 +1,492 @@
+@import "ZTheme.scss";
+
+ZGameMenu {
+	position: absolute;
+	top: 0; left: 0; right: 0; bottom: 0;
+	justify-content: center;
+	align-items: center;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.14s ease-out;
+	font-family: $font-main;
+	color: $text-main;
+	z-index: 240;
+
+	&.open {
+		opacity: 1;
+		pointer-events: all;
+		background-color: rgba(4, 5, 7, 0.68);
+		.gm-shell { transform: scale(1); }
+	}
+
+	.gm-shell {
+		width: 1180px;
+		height: 720px;
+		max-width: 96%;
+		max-height: 94%;
+		flex-direction: column;
+		background: $zframe-wash;
+		border: 1.5px solid $zframe-border;
+		border-top: 3px solid $crimson-bright;
+		backdrop-filter: blur(16px);
+		transform: scale(0.97);
+		transition: transform 0.14s ease-out;
+	}
+
+	.gm-header {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		padding: 12px 18px;
+		background-color: rgba(140, 16, 16, 0.14);
+		border-bottom: 1px solid $border-subtle;
+		gap: 14px;
+		flex-shrink: 0;
+
+		.gh-left { flex-direction: column; flex-shrink: 0; max-width: 300px; overflow: hidden; }
+		.gh-brand-row { flex-direction: row; align-items: baseline; }
+		.gh-logo-z { font-size: 26px; font-weight: 900; letter-spacing: 3px; color: #c70202; text-shadow: 1px 1px 0 #000; }
+		.gh-logo-rest { font-size: 26px; font-weight: 900; letter-spacing: 4px; color: #ffffff; text-shadow: 1px 1px 0 #000; }
+		.gh-sub { font-size: 9px; letter-spacing: 1.6px; color: $text-muted; font-family: $font-mono; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+		.gh-tabs { flex-direction: row; gap: 3px; flex-grow: 1; justify-content: center; }
+		.gh-tab {
+			padding: 8px 11px;
+			font-size: 11px;
+			font-weight: 800;
+			letter-spacing: 1.2px;
+			color: $text-dim;
+			background-color: rgba(255, 255, 255, 0.03);
+			border: 1px solid transparent;
+			cursor: pointer;
+			&:hover { color: $text-main; background-color: rgba(255, 255, 255, 0.08); }
+			&.active { color: #fff; background-color: $bg-card-active; border-color: $crimson-bright; }
+		}
+
+		.gh-close {
+			padding: 6px 12px; font-size: 11px; font-weight: 800; font-family: $font-mono;
+			background-color: $bg-card; border: 1px solid $border-strong; cursor: pointer;
+			&:hover { background-color: $crimson; border-color: $crimson-bright; }
+		}
+	}
+
+	.gm-body {
+		flex-grow: 1;
+		min-height: 0;
+		overflow: hidden;
+		padding: 16px 20px;
+	}
+
+	.pane {
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		flex-direction: column;
+		overflow: hidden;
+		&.scroll { gap: 14px; @include z-scroll; }
+	}
+
+	.pane-bar {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		margin-bottom: 10px;
+		flex-wrap: wrap;
+		flex-shrink: 0;
+	}
+
+	.cmd-strip {
+		flex-direction: row; align-items: center; gap: 8px;
+		padding: 8px 12px; margin-bottom: 10px;
+		background-color: rgba(32, 72, 42, 0.28); border: 1px solid $good;
+		flex-shrink: 0;
+	}
+
+	.admin-tag {
+		font-size: 9px; font-family: $font-mono; font-weight: 800; letter-spacing: 1px;
+		padding: 3px 7px; background-color: rgba(140, 20, 20, 0.35);
+		border: 1px solid $border-crimson; color: #ff9c9c;
+	}
+
+	.pb-label { font-size: 11px; font-weight: 800; letter-spacing: 1.4px; color: $text-muted; }
+	.pb-title {
+		font-size: 13px; font-weight: 800; letter-spacing: 1.5px;
+		&.good { color: $good; }
+		&.danger { color: $crimson-bright; }
+	}
+	.sec-h { font-size: 11px; font-weight: 800; letter-spacing: 1.8px; color: $crimson-bright; margin-bottom: 6px; &.mt { margin-top: 14px; } }
+	.mb { margin-bottom: 10px; }
+
+	.chip-row {
+		flex-direction: row;
+		flex-wrap: wrap;
+		gap: 5px;
+		flex-shrink: 0;
+		&.center { justify-content: center; }
+	}
+
+	.chip {
+		padding: 4px 10px;
+		font-size: 11px;
+		font-weight: 700;
+		background-color: $bg-card;
+		border: 1px solid $border-subtle;
+		color: $text-dim;
+		cursor: pointer;
+		&:hover { color: $text-main; border-color: $border-strong; }
+		&.active { background-color: $bg-card-active; border-color: $crimson-bright; color: #fff; }
+		&.sm { padding: 3px 7px; font-size: 10px; }
+		&.dim { opacity: 0.45; cursor: default; }
+		&.incompat { opacity: 0.52; }
+	}
+
+	.search-box {
+		width: 360px;
+		padding: 5px 10px;
+		background-color: rgba(6, 7, 9, 0.95);
+		border: 1px solid $border-strong;
+		&.sm { width: 260px; }
+		textentry { width: 100%; font-size: 13px; color: $text-main; }
+	}
+
+	.pane-tools { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
+	.empty-note { width: 100%; padding: 28px 0; text-align: center; font-size: 13px; color: $text-muted; font-family: $font-mono; }
+
+	.att-row { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px; }
+	.att-picker {
+		flex-direction: row; flex-wrap: wrap; gap: 4px; max-height: 116px;
+		padding: 6px 8px; background-color: rgba(12, 8, 10, 0.92);
+		border: 1px solid $border-crimson; flex-shrink: 0;
+		@include z-scroll;
+		.att-chip { flex-direction: row; align-items: center; gap: 5px; }
+		.att-ico { width: 22px; height: 14px; background-size: contain; background-position: center; background-repeat: no-repeat; flex-shrink: 0; }
+		.att-mnt { font-size: 9px; font-family: $font-mono; color: $text-muted; }
+	}
+
+	/* Live 3D Appearance Editor 2-column layout (#124 #5) */
+	.app-layout {
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		flex-direction: row;
+		gap: 14px;
+		overflow: hidden;
+	}
+	.app-left {
+		width: 310px;
+		flex-shrink: 0;
+		flex-direction: column;
+		gap: 8px;
+		min-height: 0;
+	}
+	.app-preview-box {
+		position: relative;
+		width: 100%;
+		flex-grow: 1;
+		min-height: 280px;
+		background-color: rgba(10, 11, 16, 0.94);
+		border: 1px solid $border-crimson;
+		overflow: hidden;
+		cursor: grab;
+		.app-scene { width: 100%; height: 100%; }
+		.ap-caption {
+			position: absolute; bottom: 6px; left: 8px; right: 8px; text-align: center;
+			font-size: 11px; font-family: $font-mono; font-weight: 700; color: rgba(255, 255, 255, 0.78);
+			background-color: rgba(0, 0, 0, 0.55); padding: 2px 6px;
+			overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+		}
+	}
+	.app-right {
+		flex-grow: 1;
+		min-height: 0;
+		flex-direction: column;
+		gap: 10px;
+		padding-right: 4px;
+		@include z-scroll;
+	}
+	.swatch-preview { width: 26px; height: 16px; border: 1px solid #fff; }
+	.swatch {
+		width: 26px; height: 22px;
+		border: 1px solid rgba(255, 255, 255, 0.25);
+		cursor: pointer;
+		&:hover { border-color: #ffffff; transform: scale(1.08); }
+		&.active { border: 2px solid #ffffff; }
+	}
+	.preset-pill {
+		flex-direction: row; align-items: center;
+		background-color: $bg-card; border: 1px solid $border-strong;
+		.pp-load { padding: 3px 8px; font-size: 11px; font-weight: 700; color: $text-main; cursor: pointer; &:hover { background-color: $bg-card-active; } }
+		.pp-del { padding: 3px 6px; font-size: 10px; color: $crimson-bright; border-left: 1px solid $border-subtle; cursor: pointer; &:hover { background-color: $crimson; color: #fff; } }
+	}
+
+	.xp-card {
+		flex-direction: row; align-items: center; gap: 10px; padding: 8px 10px;
+		background: linear-gradient(180deg, rgba(155, 0, 0, 0.35), rgba(15, 15, 20, 0.85));
+		border: 1px solid $zframe-border; flex-shrink: 0;
+		.xp-badges { position: relative; width: 42px; height: 42px; flex-shrink: 0; }
+		.xp-ico { position: absolute; top: 0; left: 0; width: 42px; height: 42px; background-size: contain; background-position: center; background-repeat: no-repeat; }
+		.xp-stats { flex-direction: column; gap: 2px; overflow: hidden; }
+		.xp-rank { font-size: 12px; font-weight: 800; color: #ffffff; letter-spacing: 0.5px; }
+		.xp-line { font-size: 10px; font-family: $font-mono; color: $text-dim; }
+	}
+	.cloth-row { flex-direction: row; align-items: center; gap: 8px; margin-bottom: 5px; .pb-label { min-width: 92px; white-space: nowrap; flex-shrink: 0; } }
+	.acc-scroll { max-height: 150px; @include z-scroll; }
+
+	.mode-grid {
+		flex-grow: 1;
+		flex-direction: row;
+		flex-wrap: wrap;
+		gap: 8px;
+		align-content: flex-start;
+		padding-bottom: 8px;
+		@include z-scroll;
+
+		.mode-card {
+			width: 32.2%;
+			min-height: 82px;
+			padding: 8px 10px;
+			flex-direction: column;
+			justify-content: space-between;
+			gap: 3px;
+			background-color: $bg-card;
+			border: 1px solid $border-subtle;
+			&.active { border-color: $crimson-bright; background-color: rgba(100, 14, 14, 0.24); }
+			.mc-top { flex-direction: row; justify-content: space-between; align-items: center; }
+			.mc-title { font-size: 14px; font-weight: 800; color: $text-main; }
+			.mc-tag {
+				font-size: 9px; font-family: $font-mono; font-weight: 800; padding: 2px 5px;
+				&.cur { background-color: $crimson; color: #fff; }
+				&.nxt { background-color: rgba(223, 160, 40, 0.35); color: $warn; }
+			}
+			.mc-desc { font-size: 11px; color: $text-dim; }
+			.mc-acts { flex-direction: row; gap: 6px; margin-top: 4px; }
+		}
+	}
+
+	.item-grid {
+		flex-grow: 1;
+		flex-direction: row;
+		flex-wrap: wrap;
+		gap: 7px;
+		align-content: flex-start;
+		padding-bottom: 8px;
+		@include z-scroll;
+		&.small-h { max-height: 220px; flex-grow: 0; }
+
+		.shop-card {
+			width: 24%;
+			padding: 9px 11px;
+			flex-direction: column;
+			justify-content: space-between;
+			gap: 4px;
+			background-color: $bg-card;
+			border: 1px solid $border-subtle;
+			cursor: pointer;
+			flex-shrink: 0;
+			&:hover {
+				background-color: $bg-card-hover;
+				border-color: $crimson-bright;
+				.sc-icon { background-color: rgba(255, 255, 255, 0.10); }
+			}
+			&.selected { border-color: $good; background-color: rgba(40, 110, 62, 0.25); }
+			&.armor { border-left: 2px solid $info; }
+			&.ammo { border-left: 2px solid $warn; }
+			&.traitor { border-left: 2px solid $crimson-bright; }
+			&.dim { opacity: 0.45; cursor: default; &:hover { border-color: $border-subtle; background-color: $bg-card; .sc-icon { background-color: rgba(255, 255, 255, 0.05); } } }
+			.sc-icon {
+				width: 100%; height: 64px; margin-bottom: 4px; border-radius: 2px;
+				background-color: rgba(255, 255, 255, 0.05);
+				border: 1px solid rgba(255, 255, 255, 0.05);
+				background-size: contain; background-position: center; background-repeat: no-repeat; flex-shrink: 0;
+				&.empty { background-color: rgba(0, 0, 0, 0.22); border-color: transparent; }
+				&.ammo-ico {
+					position: relative;
+					background-color: rgba(255, 200, 90, 0.06);
+					border: 1px solid rgba(223, 160, 40, 0.25);
+					background-size: 62% 62%;
+					justify-content: flex-end; align-items: flex-end; padding: 3px 6px;
+					.ammo-badge { font-family: $font-mono; font-size: 11px; font-weight: 800; color: $warn; text-shadow: 1px 1px 0 #000; }
+				}
+				&.map-thumb { background-size: cover; background-color: rgba(0, 0, 0, 0.35); }
+				&.map-fallback {
+					justify-content: center; align-items: center;
+					background: linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.32));
+					border: 1px solid rgba(255, 255, 255, 0.06);
+					&.builtin { background: linear-gradient(135deg, rgba(160, 22, 22, 0.38), rgba(14, 16, 22, 0.85)); border-color: $border-crimson; }
+					.mf-tag { font-family: $font-mono; font-size: 13px; font-weight: 800; letter-spacing: 2px; color: $text-dim; }
+				}
+			}
+			.sc-name { font-size: 12px; font-weight: 700; color: $text-main; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+			.sc-foot { flex-direction: row; justify-content: space-between; align-items: center; gap: 4px; }
+			.sc-grp { font-size: 10px; color: $text-muted; font-family: $font-mono; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+			.sc-price { font-size: 11px; font-weight: 800; font-family: $font-mono; color: $good; flex-shrink: 0; &.no { color: $crimson-bright; } }
+		}
+	}
+
+	.srv-section {
+		flex-direction: column;
+		padding: 12px 14px;
+		background-color: rgba(255, 255, 255, 0.025);
+		border: 1px solid $border-subtle;
+		flex-shrink: 0;
+		.gl { font-size: 12px; color: $text-dim; }
+	}
+
+	/* BINDS tab */
+	.bind-banner {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 10px 14px;
+		margin-bottom: 10px;
+		background-color: rgba(155, 18, 18, 0.34);
+		border: 1.5px solid $crimson-bright;
+		flex-shrink: 0;
+		.bb-txt { font-size: 12px; font-weight: 800; letter-spacing: 0.8px; color: #fff; font-family: $font-mono; }
+	}
+
+	.bind-list {
+		flex-grow: 1;
+		flex-direction: column;
+		gap: 4px;
+		padding-right: 4px;
+		padding-bottom: 8px;
+		@include z-scroll;
+	}
+
+	.bind-cat-h {
+		font-size: 10px;
+		font-weight: 800;
+		letter-spacing: 1.8px;
+		color: $crimson-bright;
+		margin-top: 10px;
+		margin-bottom: 3px;
+		padding-bottom: 3px;
+		border-bottom: 1px solid $border-crimson;
+		flex-shrink: 0;
+	}
+
+	.bind-row {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 7px 12px;
+		background-color: $bg-card;
+		border: 1px solid $border-subtle;
+		flex-shrink: 0;
+		&:hover { border-color: $border-strong; background-color: $bg-card-hover; }
+		&.engine { background-color: rgba(20, 22, 28, 0.72); }
+		&.has-conflict { border-left: 3px solid $warn; }
+	}
+
+	.bind-info {
+		flex-direction: column;
+		gap: 2px;
+		flex-grow: 1;
+		min-width: 0;
+	}
+
+	.bind-title-row {
+		flex-direction: row;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.bind-title { font-size: 13px; font-weight: 700; color: $text-main; }
+	.bind-desc { font-size: 11px; color: $text-dim; }
+	.bind-tag {
+		font-size: 9px;
+		font-family: $font-mono;
+		font-weight: 800;
+		padding: 1px 6px;
+		background-color: rgba(75, 148, 232, 0.18);
+		border: 1px solid $info;
+		color: #9ec8f8;
+	}
+	.bind-conflict {
+		font-size: 10px;
+		font-family: $font-mono;
+		font-weight: 700;
+		color: $warn;
+	}
+
+	.bind-acts {
+		flex-direction: row;
+		align-items: center;
+		gap: 5px;
+		flex-shrink: 0;
+	}
+
+	.bind-key {
+		min-width: 112px;
+		padding: 5px 12px;
+		text-align: center;
+		font-size: 11px;
+		font-family: $font-mono;
+		font-weight: 800;
+		letter-spacing: 0.8px;
+		color: #ffffff;
+		background-color: rgba(8, 9, 12, 0.90);
+		border: 1px solid $border-strong;
+		cursor: pointer;
+		&:hover { border-color: $crimson-bright; background-color: $bg-card-active; }
+		&.custom { border-color: $info; color: #b7d8ff; }
+		&.conflict { border-color: $warn; color: #ffe08a; }
+		&.unbound { color: $text-muted; border-color: $border-subtle; }
+		&.capturing {
+			background-color: $crimson;
+			border-color: #ffffff;
+			color: #ffffff;
+		}
+		&.engine {
+			min-width: 92px;
+			cursor: default;
+			color: $text-dim;
+			background-color: rgba(0, 0, 0, 0.45);
+			border-color: $border-subtle;
+			&:hover { border-color: $border-subtle; background-color: rgba(0, 0, 0, 0.45); }
+		}
+	}
+
+	.bind-foot {
+		margin-top: 6px;
+		font-size: 10px;
+		font-family: $font-mono;
+		color: $text-muted;
+		flex-shrink: 0;
+	}
+
+	.guide-cols {
+		flex-direction: row;
+		gap: 14px;
+		.g-box {
+			width: 49%;
+			flex-direction: column;
+			gap: 5px;
+			padding: 14px;
+			background-color: $bg-card;
+			border: 1px solid $border-subtle;
+		}
+		.gl { font-size: 12px; color: $text-dim; }
+	}
+
+	.btn {
+		padding: 6px 12px;
+		font-size: 11px;
+		font-weight: 800;
+		letter-spacing: 1px;
+		background-color: rgba(255, 255, 255, 0.08);
+		border: 1px solid $border-strong;
+		cursor: pointer;
+		&:hover { background-color: rgba(255, 255, 255, 0.18); }
+		&.sm { padding: 4px 8px; font-size: 10px; }
+		&.dim { opacity: 0.45; cursor: default; }
+		&.good { border-color: $good; color: #8ce8a8; &:hover { background-color: rgba(63, 178, 98, 0.45); } }
+		&.warn { border-color: $warn; color: #f8d483; &:hover { background-color: rgba(223, 160, 40, 0.45); } }
+		&.danger { border-color: $crimson; color: #ff9c9c; &:hover { background-color: $crimson; color: #fff; } }
+	}
+}

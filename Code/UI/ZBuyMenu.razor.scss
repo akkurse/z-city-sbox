@@ -1,0 +1,492 @@
+@import "ZTheme.scss";
+
+ZBuyMenu {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	justify-content: center;
+	align-items: center;
+	z-index: 420;
+	font-family: $font-main;
+	opacity: 0;
+	transition: opacity 0.14s ease-out;
+
+	&.open {
+		opacity: 1;
+		pointer-events: all;
+		background-color: rgba(4, 4, 7, 0.44);
+
+		.bm-shell {
+			transform: translateY(0px);
+		}
+	}
+}
+
+/* Authentic ZFrame (cl_frame.lua + cl_tdm.lua PaintFrame) */
+.bm-shell {
+	width: 860px;
+	max-width: 94%;
+	height: 86%;
+	background-color: $zframe-bg;
+	backdrop-filter: blur(12px);
+	border: 2px solid rgba(255, 0, 0, 0.56);
+	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.85);
+	flex-direction: column;
+	overflow: hidden;
+	transform: translateY(28px);
+	transition: transform 0.20s ease-out;
+}
+
+.bm-header {
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 10px 14px;
+	background: linear-gradient(90deg, rgba(155, 0, 0, 0.46) 0%, rgba(20, 20, 26, 0.92) 72%);
+	border-bottom: 1.5px solid rgba(255, 0, 0, 0.50);
+	flex-shrink: 0;
+}
+
+.bm-title-group {
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+}
+
+.bm-title {
+	font-size: 20px;
+	font-weight: 800;
+	letter-spacing: 0.8px;
+	color: #f4f4f6;
+	text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.85);
+}
+
+.bm-mode-tag {
+	font-size: 10px;
+	font-family: $font-mono;
+	font-weight: 700;
+	letter-spacing: 1px;
+	padding: 2px 7px;
+	color: $text-dim;
+	background-color: rgba(0, 0, 0, 0.50);
+	border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.bm-team {
+	font-size: 10px;
+	font-weight: 800;
+	letter-spacing: 1px;
+	padding: 2px 8px;
+	border: 1px solid rgba(255, 255, 255, 0.22);
+
+	&.t {
+		background-color: rgba(180, 28, 18, 0.55);
+		border-color: rgba(255, 78, 52, 0.72);
+		color: #ffd4c4;
+	}
+
+	&.ct {
+		background-color: rgba(18, 72, 175, 0.55);
+		border-color: rgba(88, 165, 255, 0.72);
+		color: #d2e7ff;
+	}
+}
+
+.bm-zone {
+	font-size: 10px;
+	font-family: $font-mono;
+	font-weight: 800;
+	letter-spacing: 0.8px;
+	padding: 2px 7px;
+	border: 1px solid rgba(63, 178, 98, 0.65);
+
+	&.ok {
+		background-color: rgba(32, 120, 56, 0.38);
+		color: #9ff5b3;
+	}
+
+	&.out {
+		background-color: rgba(175, 24, 24, 0.50);
+		border-color: rgba(255, 70, 70, 0.82);
+		color: #ffb8b8;
+	}
+}
+
+.bm-close {
+	font-size: 11px;
+	font-family: $font-mono;
+	font-weight: 700;
+	color: #f0c4c4;
+	padding: 4px 10px;
+	background-color: rgba(0, 0, 0, 0.55);
+	border: 1.5px solid rgba(255, 0, 0, 0.52);
+	cursor: pointer;
+
+	&:hover {
+		background-color: rgba(185, 18, 18, 0.80);
+		border-color: $crimson-bright;
+		color: #ffffff;
+	}
+}
+
+/* DPropertySheet Category Tabs (cl_tdm.lua PaintPanel) */
+.bm-tabs {
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 8px 12px;
+	background-color: rgba(0, 0, 0, 0.56);
+	border-bottom: 1.5px solid rgba(255, 0, 0, 0.42);
+	flex-shrink: 0;
+}
+
+.bm-tab {
+	flex-direction: row;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 9px;
+	background-color: rgba(0, 0, 0, 0.62);
+	border: 1.5px solid rgba(255, 0, 0, 0.44);
+	cursor: pointer;
+
+	&:hover {
+		background-color: rgba(115, 14, 14, 0.62);
+		border-color: rgba(255, 65, 65, 0.78);
+
+		.bm-tab-txt {
+			color: #ffffff;
+		}
+	}
+
+	&.active {
+		background-color: rgba(168, 14, 14, 0.86);
+		border-color: rgba(255, 95, 95, 0.95);
+
+		.bm-tab-txt {
+			color: #ffffff;
+		}
+
+		.bm-tab-cnt {
+			color: #ffe2e2;
+		}
+	}
+}
+
+.bm-tab-txt {
+	font-size: 12px;
+	font-weight: 700;
+	color: #d2d6de;
+}
+
+.bm-tab-cnt {
+	font-size: 10px;
+	font-family: $font-mono;
+	font-weight: 700;
+	color: $text-muted;
+}
+
+/* DScrollPanel Item List */
+.bm-list {
+	flex-grow: 1;
+	flex-direction: column;
+	padding: 8px 12px;
+	gap: 8px;
+	@include z-scroll;
+}
+
+/* Authentic PaintPanel1 Item Row (cl_tdm.lua:292-301) */
+.bm-card {
+	flex-direction: row;
+	align-items: center;
+	min-height: 92px;
+	padding: 8px 10px;
+	gap: 11px;
+	background: linear-gradient(90deg, rgba(155, 0, 0, 0.30) 0%, rgba(12, 12, 16, 0.84) 66%, rgba(8, 8, 12, 0.88) 100%);
+	border: 1.5px solid rgba(255, 0, 0, 0.50);
+	flex-shrink: 0;
+
+	&:hover {
+		border-color: rgba(255, 58, 58, 0.82);
+		background: linear-gradient(90deg, rgba(175, 10, 10, 0.38) 0%, rgba(18, 18, 24, 0.88) 66%, rgba(12, 12, 16, 0.90) 100%);
+	}
+
+	&.owned {
+		border-color: rgba(75, 210, 112, 0.78);
+		background: linear-gradient(90deg, rgba(35, 118, 52, 0.28) 0%, rgba(12, 16, 14, 0.86) 66%, rgba(8, 11, 10, 0.90) 100%);
+	}
+}
+
+.bm-ico-box {
+	width: 138px;
+	height: 74px;
+	background-color: rgba(0, 0, 0, 0.42);
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	justify-content: center;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 4px;
+
+	&.sq {
+		width: 88px;
+	}
+}
+
+.bm-ico {
+	width: 100%;
+	height: 100%;
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+
+	&.ammo-ico {
+		background-size: 68% 68%;
+		justify-content: flex-end;
+		align-items: flex-end;
+		padding: 2px 4px;
+	}
+}
+
+.bm-ammo-qty {
+	font-size: 11px;
+	font-family: $font-mono;
+	font-weight: 800;
+	color: $warn;
+	text-shadow: 1px 1px 0 #000000;
+}
+
+.bm-ico-fallback {
+	font-size: 16px;
+	font-weight: 800;
+	color: $text-dim;
+	letter-spacing: 1px;
+}
+
+.bm-info {
+	flex-grow: 1;
+	flex-direction: column;
+	justify-content: center;
+	gap: 3px;
+	min-width: 190px;
+}
+
+.bm-name-row {
+	flex-direction: row;
+	align-items: center;
+	gap: 7px;
+	flex-wrap: wrap;
+}
+
+.bm-name {
+	font-size: 18px;
+	font-weight: 700;
+	color: #f4f6f9;
+	text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.75);
+}
+
+.bm-team-pill {
+	font-size: 9px;
+	font-family: $font-mono;
+	font-weight: 800;
+	padding: 1px 5px;
+	border: 1px solid rgba(255, 255, 255, 0.25);
+
+	&.t {
+		background-color: rgba(175, 32, 18, 0.55);
+		border-color: rgba(255, 95, 62, 0.72);
+		color: #ffd8c8;
+	}
+
+	&.ct {
+		background-color: rgba(22, 74, 175, 0.55);
+		border-color: rgba(95, 172, 255, 0.72);
+		color: #d6eaff;
+	}
+}
+
+.bm-owned-pill {
+	font-size: 9px;
+	font-family: $font-mono;
+	font-weight: 800;
+	color: #b7ffca;
+	background-color: rgba(24, 130, 56, 0.55);
+	border: 1px solid rgba(90, 230, 125, 0.75);
+	padding: 1px 6px;
+}
+
+/* cl_tdm.lua:394 Price Color(155, 200, 155) */
+.bm-price {
+	font-size: 13px;
+	font-weight: 700;
+	color: #9bc89b;
+
+	&.poor {
+		color: #ec6868;
+	}
+}
+
+.bm-actions {
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 7px;
+	margin-top: 3px;
+}
+
+/* Authentic PaintPanel Buttons (cl_tdm.lua:398-448) */
+.bm-btn {
+	font-size: 12px;
+	font-weight: 700;
+	padding: 4px 13px;
+	background-color: rgba(0, 0, 0, 0.64);
+	border: 1.5px solid rgba(255, 0, 0, 0.52);
+	color: #dce0e8;
+	cursor: pointer;
+
+	&:hover {
+		background-color: rgba(178, 18, 18, 0.82);
+		border-color: $crimson-bright;
+		color: #ffffff;
+	}
+
+	&.ammo {
+		font-size: 11px;
+		padding: 4px 10px;
+		border-color: rgba(235, 175, 55, 0.58);
+		color: #ffe6a8;
+
+		&:hover {
+			background-color: rgba(165, 118, 16, 0.78);
+			border-color: #ffd266;
+			color: #ffffff;
+		}
+	}
+
+	&.dim {
+		opacity: 0.40;
+		cursor: default;
+
+		&:hover {
+			background-color: rgba(0, 0, 0, 0.64);
+			color: #dce0e8;
+		}
+	}
+}
+
+/* Authentic PaintPanel2 Fixed 4-Col Attachment Grid (up to 8 slots, cl_tdm.lua:451-477) */
+.bm-atts {
+	flex-direction: row;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 4px;
+	width: 244px;
+	flex-shrink: 0;
+}
+
+.bm-att {
+	width: 57px;
+	height: 55px;
+	flex-direction: column;
+	justify-content: space-between;
+	align-items: center;
+	padding: 3px;
+	background: linear-gradient(90deg, rgba(55, 155, 55, 0.22) 0%, rgba(16, 20, 18, 0.84) 100%);
+	border: 1px solid rgba(98, 200, 108, 0.45);
+	cursor: pointer;
+
+	&:hover {
+		border-color: rgba(160, 255, 170, 0.92);
+		background: linear-gradient(90deg, rgba(65, 180, 75, 0.44) 0%, rgba(22, 34, 24, 0.90) 100%);
+	}
+
+	&.mounted {
+		border-color: #52f078;
+		background: linear-gradient(90deg, rgba(35, 155, 62, 0.55) 0%, rgba(16, 42, 22, 0.88) 100%);
+	}
+
+	&.dim {
+		opacity: 0.42;
+	}
+}
+
+.bm-att-ico {
+	width: 46px;
+	height: 35px;
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+}
+
+.bm-att-txt {
+	font-size: 9px;
+	font-weight: 700;
+	color: #dce3ea;
+	text-align: center;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.bm-att-cost {
+	font-size: 10px;
+	font-family: $font-mono;
+	font-weight: 800;
+	color: #a8f0b0;
+
+	&.ok {
+		color: #66ff88;
+	}
+
+	&.poor {
+		color: #f08080;
+	}
+}
+
+.bm-empty {
+	font-size: 14px;
+	color: $text-dim;
+	padding: 28px;
+	text-align: center;
+}
+
+/* Authentic cl_tdm.lua Bottom Cash & Time Left Bar */
+.bm-footer {
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 10px 14px;
+	background-color: rgba(0, 0, 0, 0.72);
+	border-top: 1.5px solid rgba(255, 0, 0, 0.50);
+	flex-shrink: 0;
+	gap: 12px;
+}
+
+/* cl_tdm.lua:505 Cash Color(61, 173, 61) */
+.bm-cash {
+	font-size: 18px;
+	font-weight: 800;
+	color: #3dad3d;
+	flex-shrink: 0;
+}
+
+.bm-hint {
+	font-size: 12px;
+	font-family: $font-mono;
+	color: $text-dim;
+	text-align: center;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex-grow: 1;
+}
+
+.bm-timer {
+	font-size: 16px;
+	font-weight: 800;
+	color: #f2f4f8;
+	flex-shrink: 0;
+
+	&.warn {
+		color: $crimson-bright;
+	}
+}
